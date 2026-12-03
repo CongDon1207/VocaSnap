@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EnVi Dict & Translate</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="EnVi Dict" class="brand-logo" />
+        <div>
+          <div class="brand-title-row">
+            <h1 class="brand-title">EnVi Dict</h1>
+            <span id="vocabCountBadge" class="count-badge">0 từ</span>
+          </div>
+          <p class="brand-sub">Tra từ, dịch câu &amp; lưu từ vựng</p>
+        </div>
+      </div>
+      <label class="switch" title="Bật / Tắt tra từ nhanh trên trang web">
+        <input type="checkbox" id="masterToggle" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="vocab">Từ vựng</button>
+      <button type="button" class="tab-btn" data-tab="quick">Tra nhanh</button>
+      <button type="button" class="tab-btn" data-tab="flashcards">Ôn tập</button>
+      <button type="button" class="tab-btn" data-tab="settings">Cài đặt</button>
+    </nav>
+
+    <main class="main">
+      <!-- Tab 1: Từ vựng -->
+      <section id="tab-vocab" class="tab-panel active">
+        <div class="toolbar">
+          <input
+            type="search"
+            id="vocabSearch"
+            class="search-input"
+            placeholder="Tìm từ tiếng Anh hoặc nghĩa tiếng Việt..."
+          />
+          <div class="filter-row">
+            <div class="filter-pills">
+              <button type="button" class="pill active" data-filter="all">Tất cả</button>
+              <button type="button" class="pill" data-filter="learning">Chưa thuộc</button>
+              <button type="button" class="pill" data-filter="mastered">Đã thuộc</button>
+            </div>
+            <div class="export-actions">
+              <button type="button" id="exportCsvBtn" class="mini-btn" title="Xuất file CSV (Excel)">Xuất CSV</button>
+              <button type="button" id="exportJsonBtn" class="mini-btn" title="Xuất file JSON">Xuất JSON</button>
+              <button type="button" id="clearAllBtn" class="mini-btn danger" title="Xóa toàn bộ từ vựng">Xóa tất cả</button>
+            </div>
+          </div>
+        </div>
+        <div id="vocabListContainer" class="vocab-list"></div>
+      </section>
+
+      <!-- Tab 2: Tra nhanh -->
+      <section id="tab-quick" class="tab-panel">
+        <div class="quick-box">
+          <textarea
+            id="quickInput"
+            class="quick-textarea"
+            rows="3"
+            placeholder="Nhập từ tiếng Anh hoặc câu/đoạn văn dài để tra & dịch (Ctrl+Enter)..."
+          ></textarea>
+          <div class="quick-controls">
+            <span class="hint-text">Mẹo: Nhấn Ctrl + Enter để dịch nhanh</span>
+            <button type="button" id="quickLookupBtn" class="primary-btn">Tra / Dịch</button>
+          </div>
+        </div>
+        <div id="quickResultContainer" class="quick-result"></div>
+      </section>
+
+      <!-- Tab 3: Ôn tập (Flashcards) -->
+      <section id="tab-flashcards" class="tab-panel">
+        <div class="fc-toolbar">
+          <div class="filter-pills">
+            <button type="button" class="fc-pill active" data-fc-filter="learning">Chưa thuộc</button>
+            <button type="button" class="fc-pill" data-fc-filter="all">Tất cả</button>
+          </div>
+          <div class="fc-meta">
+            <span id="fcCounter" class="fc-counter">0 / 0</span>
+            <button type="button" id="fcShuffleBtn" class="mini-btn">Trộn thẻ</button>
+          </div>
+        </div>
+        <div id="flashcardStage" class="fc-stage"></div>
+      </section>
+
+      <!-- Tab 4: Cài đặt -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Kích hoạt tra từ khi bôi đen</div>
+              <div class="setting-desc">Bật hoặc tắt tiện ích trên các trang web</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="settingEnabled" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-title">Cách hiển thị khi bôi đen</div>
+          <div class="radio-group">
+            <label class="radio-option">
+              <input type="radio" name="triggerMode" value="auto" />
+              <div>
+                <div class="radio-label">Tự động hiện khung dịch</div>
+                <div class="radio-desc">Hiện bảng tra từ/dịch ngay sau khi thả chuột</div>
+              </div>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="triggerMode" value="icon" />
+              <div>
+                <div class="radio-label">Hiện nút nhỏ để bấm</div>
+                <div class="radio-desc">Hiện biểu tượng gọn, chỉ dịch khi bạn bấm vào</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title" id="currentDomainTitle">Trang web hiện tại</div>
+              <div class="setting-desc" id="currentDomainDesc">Đang kiểm tra tên miền...</div>
+            </div>
+            <button type="button" id="toggleCurrentDomainBtn" class="mini-btn" disabled>Tắt trên trang này</button>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-title">Danh sách tên miền đã tắt</div>
+          <div id="disabledDomainsList" class="domain-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

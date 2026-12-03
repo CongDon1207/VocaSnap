@@ -1,0 +1,38 @@
+# EnVi Dict & Translate — Tiện ích Chrome Tra Từ Điển, Dịch Câu & Lưu Từ Vựng
+
+Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việt, dịch câu hoặc đoạn văn dài và lưu lại từ vựng ngay khi đang đọc báo, tài liệu trên trình duyệt — **không cần API key**.
+
+## Tính năng chính
+
+- **Bôi đen 1 từ tiếng Anh**:
+  - Tự động hiển thị nghĩa tiếng Việt chính xác theo từng loại từ (Danh từ, Động từ, Tính từ, Trạng từ...).
+  - Hiển thị phiên âm IPA, nút nghe phát âm chuẩn (US/Speech Synthesis).
+  - Hiển thị định nghĩa Anh - Anh, câu ví dụ và các từ đồng nghĩa có thể bấm để tra tiếp.
+- **Bôi đen câu dài hoặc cả đoạn văn**:
+  - Tự động chia nhỏ đoạn văn dài để dịch mượt mà sang tiếng Việt, giữ nguyên ngắt dòng.
+  - Có nút **Sao chép**, nút **Đọc tiếng Anh**, và mục xem lại văn bản gốc.
+- **Lưu & quản lý sổ từ vựng**:
+  - Bấm **Lưu từ / Lưu câu** ngay trên khung nổi.
+  - Tìm kiếm, lọc (`Tất cả`, `Chưa thuộc`, `Đã thuộc`), thêm ghi chú cá nhân, xuất file **CSV (Excel)** hoặc **JSON**.
+- **Ôn tập bằng Flashcard**:
+  - Lật thẻ để ôn từ vựng đã lưu, trộn thẻ ngẫu nhiên và đánh dấu mức độ ghi nhớ.
+- **Menu chuột phải & Cài đặt linh hoạt**:
+  - Hỗ trợ bôi đen -> chuột phải -> **Tra từ / Dịch tiếng Việt** trên mọi đoạn văn bản.
+  - Tuỳ chọn tự động hiện khung dịch hoặc hiện nút nhỏ để bấm, và tắt riêng theo từng trang web.
+
+## Hướng dẫn cài đặt vào Google Chrome
+
+1. Mở Google Chrome và truy cập địa chỉ: `chrome://extensions/`
+2. Bật công tắc **Chế độ dành cho nhà phát triển (Developer mode)** ở góc trên bên phải.
+3. Nhấn nút **Tải tiện ích đã giải nén (Load unpacked)** ở góc trên bên trái.
+4. Chọn thư mục `translate_ext` (thư mục chứa file `manifest.json`).
+5. Ghim biểu tượng **EnVi Dict** lên thanh công cụ Chrome để dễ dàng mở sổ từ vựng và flashcard.
+
+## Cấu trúc thư mục
+
+- `manifest.json` — Cấu hình Manifest V3 của tiện ích
+- `background.js` — Service worker xử lý tra từ điển, dịch thuật, cache và lưu trữ
+- `content.js` — Script hiển thị khung tra cứu bằng Shadow DOM trên trang web
+- `popup.html`, `popup.css`, `popup.js` — Giao diện sổ từ vựng, tra nhanh, flashcard và cài đặt
+- `icons/` — Bộ icon 16x16, 48x48, 128x128
+# VocaSnap
