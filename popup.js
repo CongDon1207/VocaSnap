@@ -228,12 +228,12 @@
       ].join(',')
     );
     const csv = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    downloadFile('envi-vocabulary.csv', csv, 'text/csv;charset=utf-8;');
+    downloadFile('vocasnap-vocabulary.csv', csv, 'text/csv;charset=utf-8;');
   });
 
   exportJsonBtn.addEventListener('click', () => {
     if (vocabList.length === 0) return;
-    downloadFile('envi-vocabulary.json', JSON.stringify(vocabList, null, 2), 'application/json;charset=utf-8;');
+    downloadFile('vocasnap-vocabulary.json', JSON.stringify(vocabList, null, 2), 'application/json;charset=utf-8;');
   });
 
   clearAllBtn.addEventListener('click', async () => {

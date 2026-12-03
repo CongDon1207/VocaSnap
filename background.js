@@ -424,7 +424,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
-      id: 'envi-lookup',
+      id: 'vocasnap-lookup',
       title: 'Tra từ / Dịch tiếng Việt: "%s"',
       contexts: ['selection']
     });
@@ -432,7 +432,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== 'envi-lookup' || !info.selectionText || !tab?.id) return;
+  if (info.menuItemId !== 'vocasnap-lookup' || !info.selectionText || !tab?.id) return;
   chrome.tabs.sendMessage(
     tab.id,
     { type: 'CONTEXT_LOOKUP', text: info.selectionText },

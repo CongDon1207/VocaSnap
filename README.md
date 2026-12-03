@@ -1,4 +1,4 @@
-# EnVi Dict & Translate — Tiện ích Chrome Tra Từ Điển, Dịch Câu & Lưu Từ Vựng
+# VocaSnap — Tiện ích Chrome Tra Từ Điển, Dịch Câu & Lưu Từ Vựng
 
 Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việt, dịch câu hoặc đoạn văn dài và lưu lại từ vựng ngay khi đang đọc báo, tài liệu trên trình duyệt — **không cần API key**.
 
@@ -25,8 +25,8 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 1. Mở Google Chrome và truy cập địa chỉ: `chrome://extensions/`
 2. Bật công tắc **Chế độ dành cho nhà phát triển (Developer mode)** ở góc trên bên phải.
 3. Nhấn nút **Tải tiện ích đã giải nén (Load unpacked)** ở góc trên bên trái.
-4. Chọn thư mục `translate_ext` (thư mục chứa file `manifest.json`).
-5. Ghim biểu tượng **EnVi Dict** lên thanh công cụ Chrome để dễ dàng mở sổ từ vựng và flashcard.
+4. Chọn thư mục dự án (`VocaSnap` hoặc thư mục chứa file `manifest.json`).
+5. Ghim biểu tượng **VocaSnap** lên thanh công cụ Chrome để dễ dàng mở sổ từ vựng và flashcard.
 
 ## Cấu trúc thư mục
 
@@ -35,4 +35,3 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 - `content.js` — Script hiển thị khung tra cứu bằng Shadow DOM trên trang web
 - `popup.html`, `popup.css`, `popup.js` — Giao diện sổ từ vựng, tra nhanh, flashcard và cài đặt
 - `icons/` — Bộ icon 16x16, 48x48, 128x128
-# VocaSnap

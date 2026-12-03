@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "EnVi Dict & Translate - Tra từ & Lưu từ vựng",
+  "name": "VocaSnap - Tra từ Anh-Việt & Flashcard",
+  "short_name": "VocaSnap",
   "version": "1.0.0",
   "description": "Bôi đen từ tiếng Anh để tra từ điển Anh-Việt, phát âm, lưu từ vựng và dịch câu dài trực tiếp trên Chrome.",
   "permissions": [
