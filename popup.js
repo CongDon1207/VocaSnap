@@ -4,7 +4,8 @@
     enabled: true,
     triggerMode: 'auto',
     disabledDomains: [],
-    defaultFolderId: ''
+    defaultFolderId: '',
+    contextTranslation: true
   };
   let folders = [];
   let folderFilter = 'all'; // 'all' | 'none' | folderId
@@ -45,6 +46,7 @@
   const folderPanel = document.getElementById('folderPanel');
   const fcFolderSelect = document.getElementById('fcFolderSelect');
   const settingDefaultFolder = document.getElementById('settingDefaultFolder');
+  const settingContextTranslation = document.getElementById('settingContextTranslation');
 
   const UNCATEGORIZED_LABEL = 'Chưa phân loại';
 
@@ -316,6 +318,15 @@
     if (lastQuickResult?.ok) renderQuickResult(lastQuickResult);
   }
 
+  function highlightWordHtml(sentence, word) {
+    const safeSentence = escapeHtml(sentence || '');
+    const cleanWord = String(word || '').trim();
+    if (!cleanWord) return safeSentence;
+    const escapedWord = escapeHtml(cleanWord).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(\\b${escapedWord}\\b)`, 'gi');
+    return safeSentence.replace(re, '<mark class="ctx-mark">$1</mark>');
+  }
+
   function getFilteredVocab() {
     const q = searchQuery.trim().toLowerCase();
     return vocabList.filter((item) => {
@@ -326,7 +337,9 @@
       return (
         item.word.toLowerCase().includes(q) ||
         (item.viMeaning || '').toLowerCase().includes(q) ||
-        (item.note || '').toLowerCase().includes(q)
+        (item.note || '').toLowerCase().includes(q) ||
+        (item.contextSentence || '').toLowerCase().includes(q) ||
+        (item.contextTranslation || '').toLowerCase().includes(q)
       );
     });
   }
@@ -363,6 +376,14 @@
         const posHtml = item.partOfSpeech ? `<span class="pos-badge">${escapeHtml(item.partOfSpeech)}</span>` : '';
         const enHtml = item.enDefinition ? `<div class="vocab-en">${escapeHtml(item.enDefinition)}</div>` : '';
         const exHtml = item.example ? `<div class="vocab-ex">“${escapeHtml(item.example)}”</div>` : '';
+        const ctxHtml = item.contextSentence
+          ? `
+            <div class="vocab-context">
+              <div class="vocab-context-orig">${highlightWordHtml(item.contextSentence, item.word)}</div>
+              ${item.contextTranslation ? `<div class="vocab-context-vi">→ ${escapeHtml(item.contextTranslation)}</div>` : ''}
+            </div>
+          `
+          : '';
         const folderSelectHtml = folders.length
           ? `<select class="folder-select vocab-folder-select" title="Chuyển sang thư mục khác">${buildOptions(
               folderEntries().map(([v, l]) => [v, `📁 ${l}`]),
@@ -383,7 +404,11 @@
                 <button type="button" class="icon-btn delete btn-delete" title="Xóa từ này">🗑</button>
               </div>
             </div>
-            <div class="vocab-vi">${escapeHtml(item.viMeaning || '')}</div>
+            <div class="vocab-vi-row">
+              <div class="vocab-vi">${escapeHtml(item.viMeaning || '')}</div>
+              <button type="button" class="icon-btn btn-edit-vi" title="Sửa nghĩa tiếng Việt">✎</button>
+            </div>
+            ${ctxHtml}
             ${enHtml}
             ${exHtml}
             <div class="vocab-note-row">
@@ -430,6 +455,50 @@
           rebuildFlashcardDeck(false);
         }
       });
+
+      const editViBtn = card.querySelector('.btn-edit-vi');
+      if (editViBtn) {
+        editViBtn.addEventListener('click', () => {
+          const viRow = card.querySelector('.vocab-vi-row');
+          if (!viRow) return;
+          viRow.innerHTML = `
+            <input type="text" class="vocab-vi-input" value="${escapeHtml(item.viMeaning || '')}" placeholder="Nhập nghĩa tiếng Việt..." />
+            <button type="button" class="mini-btn primary btn-save-vi">Lưu</button>
+          `;
+          const viInput = viRow.querySelector('.vocab-vi-input');
+          const saveViBtn = viRow.querySelector('.btn-save-vi');
+
+          const commitVi = async () => {
+            const nextVal = viInput.value.trim();
+            if (!nextVal) {
+              renderVocabList();
+              return;
+            }
+            const resp = await sendMessage({
+              type: 'UPDATE_VOCAB',
+              id,
+              patch: { viMeaning: nextVal }
+            });
+            if (resp.ok) {
+              vocabList = resp.vocabList;
+              refreshAll();
+            }
+          };
+
+          saveViBtn.addEventListener('click', commitVi);
+          viInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitVi();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              renderVocabList();
+            }
+          });
+          viInput.focus();
+          viInput.select();
+        });
+      }
 
       const noteInput = card.querySelector('.vocab-note-input');
       noteInput.addEventListener('change', async () => {
@@ -491,7 +560,7 @@
   exportCsvBtn.addEventListener('click', () => {
     const items = getExportItems();
     if (items.length === 0) return;
-    const headers = ['Word', 'Phonetic', 'PartOfSpeech', 'Vietnamese', 'EnglishDefinition', 'Example', 'Note', 'Folder', 'Mastered', 'SourceURL'];
+    const headers = ['Word', 'Phonetic', 'PartOfSpeech', 'Vietnamese', 'EnglishDefinition', 'Example', 'ContextSentence', 'Note', 'Folder', 'Mastered', 'SourceURL'];
     const rows = items.map((v) =>
       [
         csvEscape(v.word),
@@ -500,6 +569,7 @@
         csvEscape(v.viMeaning),
         csvEscape(v.enDefinition),
         csvEscape(v.example),
+        csvEscape(v.contextSentence),
         csvEscape(v.note),
         csvEscape(folderName(folderIdOf(v))),
         csvEscape(v.mastered ? 'Yes' : 'No'),
@@ -604,7 +674,7 @@
     const dictHtml = dict?.meanings?.length
       ? `
         <div class="result-section">
-          <div class="result-section-title">Định nghĩa tiếng Anh</div>
+          <div class="result-section-title">Định nghĩa tiếng Anh ${dict.lemma ? `<span style="text-transform:none;color:var(--primary);">(từ gốc: ${escapeHtml(dict.lemma)})</span>` : ''}</div>
           ${dict.meanings
             .map(
               (m) => `
@@ -796,6 +866,16 @@
             `
             : `
               <div class="fc-back-vi">${escapeHtml(card.viMeaning || '')}</div>
+              ${
+                card.contextSentence
+                  ? `
+                    <div class="fc-back-ctx">
+                      <div>${highlightWordHtml(card.contextSentence, card.word)}</div>
+                      ${card.contextTranslation ? `<div class="fc-back-ctx-vi">→ ${escapeHtml(card.contextTranslation)}</div>` : ''}
+                    </div>
+                  `
+                  : ''
+              }
               ${card.enDefinition ? `<div class="fc-back-en">${escapeHtml(card.enDefinition)}</div>` : ''}
               ${card.example ? `<div class="fc-back-ex">“${escapeHtml(card.example)}”</div>` : ''}
               <div class="fc-tap-hint">Bấm để lật lại mặt trước</div>
@@ -881,6 +961,9 @@
   function renderSettings() {
     masterToggle.checked = Boolean(settings.enabled);
     settingEnabled.checked = Boolean(settings.enabled);
+    if (settingContextTranslation) {
+      settingContextTranslation.checked = settings.contextTranslation !== false;
+    }
 
     document.querySelectorAll('input[name="triggerMode"]').forEach((radio) => {
       radio.checked = radio.value === settings.triggerMode;
@@ -929,6 +1012,11 @@
 
   masterToggle.addEventListener('change', () => saveSettings({ enabled: masterToggle.checked }));
   settingEnabled.addEventListener('change', () => saveSettings({ enabled: settingEnabled.checked }));
+  if (settingContextTranslation) {
+    settingContextTranslation.addEventListener('change', () =>
+      saveSettings({ contextTranslation: settingContextTranslation.checked })
+    );
+  }
   settingDefaultFolder.addEventListener('change', () => saveSettings({ defaultFolderId: settingDefaultFolder.value }));
 
   fcFolderSelect.addEventListener('change', () => {

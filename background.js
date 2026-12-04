@@ -2,7 +2,8 @@ const DEFAULT_SETTINGS = {
   enabled: true,
   triggerMode: 'auto',
   disabledDomains: [],
-  defaultFolderId: ''
+  defaultFolderId: '',
+  contextTranslation: true
 };
 
 const MAX_FOLDER_NAME = 40;
@@ -111,7 +112,7 @@ function parseViDict(rawDict) {
         seen.add(key);
         terms.push(clean);
       }
-      if (terms.length >= 6) break;
+      if (terms.length >= 16) break;
     }
 
     if (terms.length > 0) {
@@ -203,9 +204,44 @@ async function translateText(text) {
   }
 }
 
-async function fetchDictionary(word) {
+function getLemmaCandidates(word) {
+  const w = (word || '').toLowerCase();
+  if (w.length < 4 || !/^[a-z]+$/.test(w)) return [];
+  const candidates = [];
+  const add = (c) => {
+    if (c && c.length >= 2 && c !== w && !candidates.includes(c)) candidates.push(c);
+  };
+
+  if (w.endsWith('ies') && w.length > 4) {
+    add(w.slice(0, -3) + 'y');
+  } else if (w.endsWith('es') && w.length > 4) {
+    add(w.slice(0, -1));
+    add(w.slice(0, -2));
+  } else if (w.endsWith('s') && w.length > 3 && !w.endsWith('ss')) {
+    add(w.slice(0, -1));
+  }
+
+  if (w.endsWith('ied') && w.length > 4) {
+    add(w.slice(0, -3) + 'y');
+  } else if (w.endsWith('ed') && w.length > 4) {
+    add(w.slice(0, -1));
+    const stem = w.slice(0, -2);
+    add(stem);
+    if (/([bcdfghjklmnpqrstvwxz])\1$/.test(stem)) add(stem.slice(0, -1));
+  }
+
+  if (w.endsWith('ing') && w.length > 5) {
+    const stem = w.slice(0, -3);
+    add(stem);
+    add(stem + 'e');
+    if (/([bcdfghjklmnpqrstvwxz])\1$/.test(stem)) add(stem.slice(0, -1));
+  }
+
+  return candidates.slice(0, 3);
+}
+
+async function fetchDictionaryEntry(cleanWord) {
   try {
-    const cleanWord = word.trim().replace(/’/g, "'").toLowerCase();
     const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`;
     const resp = await fetch(url);
     if (!resp.ok) return null;
@@ -248,7 +284,7 @@ async function fetchDictionary(word) {
         const defs = Array.isArray(m.definitions)
           ? m.definitions
               .filter((d) => typeof d?.definition === 'string' && d.definition.trim())
-              .slice(0, 2)
+              .slice(0, 6)
               .map((d) => ({
                 definition: d.definition.trim(),
                 example: typeof d.example === 'string' ? d.example.trim() : ''
@@ -269,9 +305,9 @@ async function fetchDictionary(word) {
           synonyms
         });
 
-        if (meanings.length >= 3) break;
+        if (meanings.length >= 5) break;
       }
-      if (meanings.length >= 3) break;
+      if (meanings.length >= 5) break;
     }
 
     return {
@@ -283,6 +319,18 @@ async function fetchDictionary(word) {
   } catch {
     return null;
   }
+}
+
+async function fetchDictionary(word) {
+  const cleanWord = word.trim().replace(/’/g, "'").toLowerCase();
+  const direct = await fetchDictionaryEntry(cleanWord);
+  if (direct) return direct;
+
+  for (const candidate of getLemmaCandidates(cleanWord)) {
+    const entry = await fetchDictionaryEntry(candidate);
+    if (entry) return { ...entry, lemma: candidate };
+  }
+  return null;
 }
 
 async function getStorageData(keys) {
@@ -391,6 +439,14 @@ async function handleLookup(rawText) {
       single ? fetchDictionary(query) : Promise.resolve(null)
     ]);
 
+    if (single && transResult.viDict.length === 0 && dictResult?.lemma) {
+      const lemmaTrans = await translateViaGoogle(dictResult.lemma, true).catch(() => null);
+      if (lemmaTrans?.viDict?.length) {
+        transResult.viDict = lemmaTrans.viDict;
+        if (!transResult.translation) transResult.translation = lemmaTrans.translation;
+      }
+    }
+
     baseResult = {
       ok: true,
       mode: single ? 'word' : 'sentence',
@@ -411,10 +467,36 @@ async function handleLookup(rawText) {
     ...baseResult,
     saved: Boolean(existing),
     savedId: existing ? existing.id : targetId,
+    savedViMeaning: existing ? existing.viMeaning : '',
     savedFolderId: existing ? resolveFolderId(existing.folderId, folders) : '',
     defaultFolderId: resolveFolderId(settings.defaultFolderId, folders),
     folders
   };
+}
+
+async function handleTranslateSnippet(rawText) {
+  const clean = (rawText || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return { ok: false, error: 'Văn bản trống.' };
+
+  const cacheKey = `ctx:${clean}`;
+  const cached = lookupCache.get(cacheKey);
+  if (typeof cached === 'string') {
+    return { ok: true, translation: cached };
+  }
+
+  let res;
+  try {
+    res = await translateViaGoogle(clean, false);
+  } catch (err) {
+    if (clean.length <= 450) {
+      res = await translateViaMyMemory(clean);
+    } else {
+      throw err;
+    }
+  }
+
+  setCache(cacheKey, res.translation);
+  return { ok: true, translation: res.translation };
 }
 
 async function handleSaveVocab(item) {
@@ -451,6 +533,8 @@ async function handleSaveVocab(item) {
     audioUrl: item.audioUrl || prev?.audioUrl || '',
     sourceUrl: item.sourceUrl || prev?.sourceUrl || '',
     sourceTitle: item.sourceTitle || prev?.sourceTitle || '',
+    contextSentence: (typeof item.contextSentence === 'string' ? item.contextSentence : prev?.contextSentence || '').trim(),
+    contextTranslation: (typeof item.contextTranslation === 'string' ? item.contextTranslation : prev?.contextTranslation || '').trim(),
     note: typeof item.note === 'string' ? item.note : prev?.note || '',
     mastered: typeof item.mastered === 'boolean' ? item.mastered : prev?.mastered || false,
     folderId,
@@ -482,6 +566,7 @@ async function handleUpdateVocab(id, patch) {
     updatedItem = {
       ...v,
       ...(typeof patch?.mastered === 'boolean' ? { mastered: patch.mastered } : {}),
+      ...(typeof patch?.viMeaning === 'string' ? { viMeaning: patch.viMeaning.trim() } : {}),
       ...(typeof patch?.note === 'string' ? { note: patch.note } : {}),
       ...(folders ? { folderId: resolveFolderId(patch.folderId, folders) } : {})
     };
@@ -535,6 +620,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       switch (message?.type) {
         case 'LOOKUP': {
           const result = await handleLookup(message.text);
+          sendResponse(result);
+          break;
+        }
+        case 'TRANSLATE_TEXT': {
+          const result = await handleTranslateSnippet(message.text);
           sendResponse(result);
           break;
         }
