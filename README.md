@@ -5,21 +5,22 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 ## Tính năng chính
 
 - **Bôi đen 1 từ tiếng Anh**:
-  - Tự động hiển thị nghĩa tiếng Việt chính xác theo từng loại từ (Danh từ, Động từ, Tính từ, Trạng từ...).
+  - Tự động hiển thị nghĩa tiếng Việt chính xác theo từng loại từ (Danh từ, Động từ, Tính từ, Trạng từ...), hỗ trợ quy đổi về từ gốc (VD: `exposures` → `exposure`) và mở rộng thêm nghĩa.
+  - Tự động trích và dịch **câu ngữ cảnh** chứa từ đang tra để đối chiếu nghĩa theo tình huống thực tế (có thể bật/tắt trong Cài đặt).
   - Hiển thị phiên âm IPA, nút nghe phát âm chuẩn (US/Speech Synthesis).
-  - Hiển thị định nghĩa Anh - Anh, câu ví dụ và các từ đồng nghĩa có thể bấm để tra tiếp.
+  - Hiển thị định nghĩa Anh - Anh (kèm nút **Dịch** từng định nghĩa), câu ví dụ và các từ đồng nghĩa có thể bấm để tra tiếp.
 - **Bôi đen câu dài hoặc cả đoạn văn**:
   - Tự động chia nhỏ đoạn văn dài để dịch mượt mà sang tiếng Việt, giữ nguyên ngắt dòng.
   - Có nút **Sao chép**, nút **Đọc tiếng Anh**, và mục xem lại văn bản gốc.
 - **Lưu & quản lý sổ từ vựng**:
-  - Bấm **Lưu từ / Lưu câu** ngay trên khung nổi.
-  - Tìm kiếm, lọc (`Tất cả`, `Chưa thuộc`, `Đã thuộc`), thêm ghi chú cá nhân, xuất file **CSV (Excel)** hoặc **TXT**.
+  - Bấm **Lưu từ / Lưu câu** ngay trên khung nổi; có thể **sửa trực tiếp nghĩa tiếng Việt** (nút `✎ Sửa`) và tự động lưu kèm **câu ngữ cảnh**.
+  - Tìm kiếm (bao gồm cả câu ngữ cảnh), lọc (`Tất cả`, `Chưa thuộc`, `Đã thuộc`), thêm ghi chú cá nhân, xuất file **CSV (Excel)** hoặc **TXT**.
 - **Thư mục từ vựng**:
   - Tạo, đổi tên, xóa thư mục ngay ở tab **Từ vựng** (bấm `＋ Thư mục`). Xóa thư mục thì các từ bên trong được chuyển về `Chưa phân loại`, không bị mất.
   - Chọn thư mục ngay khi lưu (mục **📁 Lưu vào** trên khung tra từ, có cả tùy chọn tạo thư mục mới), hoặc chuyển từ đã lưu sang thư mục khác bằng menu 📁 trên mỗi thẻ.
   - Đặt **thư mục lưu mặc định** trong tab Cài đặt, ôn flashcard theo từng thư mục, xuất CSV/TXT theo thư mục đang xem.
 - **Ôn tập bằng Flashcard**:
-  - Lật thẻ để ôn từ vựng đã lưu, trộn thẻ ngẫu nhiên và đánh dấu mức độ ghi nhớ.
+  - Lật thẻ để ôn từ vựng đã lưu (hiển thị kèm câu ngữ cảnh đã lưu ở mặt sau), trộn thẻ ngẫu nhiên và đánh dấu mức độ ghi nhớ.
 - **Menu chuột phải & Cài đặt linh hoạt**:
   - Hỗ trợ bôi đen -> chuột phải -> **Tra từ / Dịch tiếng Việt** trên mọi đoạn văn bản.
   - Tuỳ chọn tự động hiện khung dịch hoặc hiện nút nhỏ để bấm, và tắt riêng theo từng trang web.

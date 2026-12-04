@@ -8,7 +8,8 @@
   let settings = {
     enabled: true,
     triggerMode: 'auto',
-    disabledDomains: []
+    disabledDomains: [],
+    contextTranslation: true
   };
 
   let host = null;
@@ -430,6 +431,139 @@
     .vocasnap-folder-status.show {
       opacity: 1;
     }
+    .vocasnap-primary-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 3px;
+    }
+    .vocasnap-primary-head .vocasnap-primary-label {
+      margin-bottom: 0;
+    }
+    .vocasnap-link-btn {
+      border: none;
+      background: transparent;
+      color: #4f46e5;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 1px 4px;
+      border-radius: 5px;
+      font-family: inherit;
+    }
+    .vocasnap-link-btn:hover {
+      background: rgba(79, 70, 229, 0.1);
+    }
+    .vocasnap-edit-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 4px;
+    }
+    .vocasnap-edit-input {
+      flex: 1;
+      min-width: 0;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid #a5b4fc;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    .vocasnap-edit-input:focus {
+      border-color: #4f46e5;
+    }
+    .vocasnap-context-box {
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      margin-bottom: 11px;
+    }
+    .vocasnap-context-orig {
+      font-size: 12.2px;
+      color: #475569;
+      line-height: 1.48;
+      word-break: break-word;
+    }
+    .vocasnap-ctx-mark {
+      background: #fef08a;
+      color: #1e1b4b;
+      padding: 0 2px;
+      border-radius: 3px;
+      font-weight: 600;
+    }
+    .vocasnap-context-vi {
+      margin-top: 5px;
+      padding-top: 5px;
+      border-top: 1px dashed #cbd5e1;
+      font-size: 13px;
+      font-weight: 600;
+      color: #0f172a;
+      line-height: 1.48;
+      word-break: break-word;
+    }
+    .vocasnap-context-muted {
+      color: #64748b;
+      font-weight: 400;
+      font-style: italic;
+      font-size: 12px;
+    }
+    .vocasnap-more-btn {
+      margin-top: 5px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #4f46e5;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .vocasnap-more-btn:hover {
+      background: #eef2ff;
+      border-color: #c7d2fe;
+    }
+    .vocasnap-def-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .vocasnap-def-trans-btn {
+      flex-shrink: 0;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      color: #4f46e5;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .vocasnap-def-trans-btn:hover:not(:disabled) {
+      background: #eef2ff;
+      border-color: #c7d2fe;
+    }
+    .vocasnap-def-vi {
+      margin-top: 3px;
+      font-size: 12px;
+      color: #4f46e5;
+      font-weight: 500;
+    }
+    .vocasnap-lemma-tag {
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: none;
+      color: #4f46e5;
+      margin-left: 4px;
+    }
   `;
 
   function el(tag, attrs, ...children) {
@@ -624,7 +758,110 @@
     el.style.top = `${Math.round(top)}px`;
   }
 
-  function showFloatingTrigger(text, anchorRect) {
+  function isSingleWordLocal(text) {
+    const cleaned = stripEdgePunctuation(text);
+    return cleaned.length > 0 && cleaned.length <= 40 && /^[a-zA-Z]+(?:['’-][a-zA-Z]+)*$/.test(cleaned);
+  }
+
+  function extractContextSentence(selection, selectedText) {
+    try {
+      if (!selection || selection.rangeCount === 0) return '';
+      if (!isSingleWordLocal(selectedText)) return '';
+
+      const range = selection.getRangeAt(0);
+      let node = range.startContainer;
+      if (node && node.nodeType === Node.TEXT_NODE) node = node.parentElement;
+      const blockTags = new Set(['P', 'LI', 'DIV', 'BLOCKQUOTE', 'TD', 'TH', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'ARTICLE', 'SECTION', 'FIGCAPTION', 'DD', 'DT']);
+      let block = node;
+      while (block && block !== document.body && !blockTags.has(block.tagName)) {
+        block = block.parentElement;
+      }
+
+      let fullText = '';
+      let startOffset = 0;
+
+      if (block && (block.textContent || '').length <= 3000) {
+        fullText = block.textContent || '';
+        const preRange = document.createRange();
+        preRange.selectNodeContents(block);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        startOffset = preRange.toString().length;
+      } else if (range.startContainer?.nodeType === Node.TEXT_NODE) {
+        fullText = range.startContainer.textContent || '';
+        startOffset = range.startOffset;
+      } else {
+        return '';
+      }
+
+      if (!fullText) return '';
+      const endOffset = Math.min(fullText.length, startOffset + selectedText.length);
+
+      let sentStart = 0;
+      for (let i = startOffset - 1; i >= 0; i--) {
+        const ch = fullText[i];
+        if (ch === '\n' || ch === '!' || ch === '?') {
+          sentStart = i + 1;
+          break;
+        }
+        if (ch === '.' && (i + 1 >= fullText.length || /\s/.test(fullText[i + 1]))) {
+          sentStart = i + 1;
+          break;
+        }
+      }
+
+      let sentEnd = fullText.length;
+      for (let i = endOffset; i < fullText.length; i++) {
+        const ch = fullText[i];
+        if (ch === '\n' || ch === '!' || ch === '?') {
+          sentEnd = i + 1;
+          break;
+        }
+        if (ch === '.' && (i + 1 >= fullText.length || /\s/.test(fullText[i + 1]))) {
+          sentEnd = i + 1;
+          break;
+        }
+      }
+
+      const maxBefore = 160;
+      const maxAfter = 180;
+      let prefix = '';
+      let suffix = '';
+      if (startOffset - sentStart > maxBefore) {
+        sentStart = Math.max(sentStart, startOffset - maxBefore);
+        const space = fullText.indexOf(' ', sentStart);
+        if (space !== -1 && space < startOffset) sentStart = space + 1;
+        prefix = '…';
+      }
+      if (sentEnd - endOffset > maxAfter) {
+        sentEnd = Math.min(sentEnd, endOffset + maxAfter);
+        const space = fullText.lastIndexOf(' ', sentEnd);
+        if (space > endOffset) sentEnd = space;
+        suffix = '…';
+      }
+
+      const sentence = (prefix + fullText.slice(sentStart, sentEnd).replace(/\s+/g, ' ').trim() + suffix).trim();
+      const cleanedTarget = stripEdgePunctuation(selectedText);
+      if (sentence.length < cleanedTarget.length + 6) return '';
+      if (sentence.toLowerCase() === cleanedTarget.toLowerCase()) return '';
+      return sentence;
+    } catch {
+      return '';
+    }
+  }
+
+  function renderHighlightedText(sentence, word) {
+    const cleanWord = stripEdgePunctuation(word);
+    if (!cleanWord) return [sentence];
+    const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(\\b${escaped}\\b)`, 'gi');
+    const parts = sentence.split(re);
+    if (parts.length === 1) return [sentence];
+    return parts.map((part, idx) =>
+      idx % 2 === 1 ? el('mark', { className: 'vocasnap-ctx-mark', text: part }) : part
+    );
+  }
+
+  function showFloatingTrigger(text, anchorRect, contextSentence = '') {
     const root = ensureShadowRoot();
     root.replaceChildren();
 
@@ -636,7 +873,7 @@
         on: {
           click: (e) => {
             e.stopPropagation();
-            performLookup(text, anchorRect);
+            performLookup(text, anchorRect, contextSentence);
           }
         }
       },
@@ -701,13 +938,15 @@
       isWord: result.mode === 'word',
       phonetic: dict?.phonetic || '',
       partOfSpeech: firstMeaning?.partOfSpeechVi || result.viDict?.[0]?.pos || '',
-      viMeaning: result.translation || '',
+      viMeaning: (result.customViMeaning ?? result.translation ?? '').trim(),
       viExtra,
       enDefinition: firstDef?.definition || '',
       example: firstDef?.example || '',
       audioUrl: dict?.audioUrl || '',
       sourceUrl: window.location.href,
       sourceTitle: document.title || '',
+      contextSentence: result.contextSentence || '',
+      contextTranslation: result.contextTranslation || '',
       folderId: typeof result.targetFolderId === 'string' ? result.targetFolderId : undefined
     };
   }
@@ -791,7 +1030,7 @@
     };
   }
 
-  function renderResultCard(result, anchorRect) {
+  function renderResultCard(result, anchorRect, contextOpts = {}) {
     const root = ensureShadowRoot();
     root.replaceChildren();
     lastResult = result;
@@ -910,48 +1149,243 @@
     let card;
 
     if (isWord) {
+      result.customViMeaning =
+        result.saved && typeof result.savedViMeaning === 'string' && result.savedViMeaning.trim()
+          ? result.savedViMeaning.trim()
+          : (result.translation || '');
+
+      const primaryTextEl = el('div', {
+        className: 'vocasnap-primary-text',
+        text: result.customViMeaning || 'Chưa có bản dịch'
+      });
+      const editBtn = el('button', {
+        type: 'button',
+        className: 'vocasnap-link-btn',
+        title: 'Sửa nghĩa tiếng Việt trước hoặc sau khi lưu',
+        text: '✎ Sửa'
+      });
+      const primaryBody = el('div', null, primaryTextEl);
+
+      const showMeaningView = () => {
+        primaryTextEl.textContent = result.customViMeaning || 'Chưa có bản dịch';
+        primaryBody.replaceChildren(primaryTextEl);
+        editBtn.hidden = false;
+      };
+
+      editBtn.addEventListener('click', () => {
+        editBtn.hidden = true;
+        const input = el('input', {
+          type: 'text',
+          className: 'vocasnap-edit-input',
+          value: result.customViMeaning || '',
+          placeholder: 'Nhập nghĩa tiếng Việt phù hợp...'
+        });
+        const saveEditBtn = el('button', {
+          type: 'button',
+          className: 'vocasnap-btn',
+          text: 'Lưu'
+        });
+        const cancelEditBtn = el('button', {
+          type: 'button',
+          className: 'vocasnap-btn',
+          text: 'Hủy',
+          on: { click: showMeaningView }
+        });
+
+        const commitEdit = async () => {
+          const nextVal = input.value.trim();
+          if (!nextVal) {
+            showMeaningView();
+            return;
+          }
+          result.customViMeaning = nextVal;
+          if (result.saved) {
+            saveEditBtn.disabled = true;
+            await sendRuntimeMessage({
+              type: 'UPDATE_VOCAB',
+              id: result.savedId,
+              patch: { viMeaning: nextVal }
+            });
+          }
+          showMeaningView();
+        };
+
+        saveEditBtn.addEventListener('click', commitEdit);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commitEdit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            showMeaningView();
+          }
+        });
+
+        primaryBody.replaceChildren(
+          el('div', { className: 'vocasnap-edit-row' }, input, saveEditBtn, cancelEditBtn)
+        );
+        input.focus();
+        input.select();
+      });
+
+      let contextSection = null;
+      if (result.contextSentence) {
+        const ctxViEl = el('div', { className: 'vocasnap-context-vi' });
+        const fillCtxTranslation = (resp) => {
+          if (resp?.ok && resp.translation) {
+            result.contextTranslation = resp.translation;
+            ctxViEl.classList.remove('vocasnap-context-muted');
+            ctxViEl.textContent = resp.translation;
+          } else {
+            ctxViEl.classList.add('vocasnap-context-muted');
+            ctxViEl.textContent = 'Không dịch được ngữ cảnh.';
+          }
+        };
+
+        if (contextOpts.ctxPromise) {
+          ctxViEl.classList.add('vocasnap-context-muted');
+          ctxViEl.textContent = 'Đang dịch ngữ cảnh...';
+          contextOpts.ctxPromise.then((ctxResp) => {
+            if (contextOpts.requestId !== currentRequestId) return;
+            fillCtxTranslation(ctxResp);
+          });
+        } else {
+          const translateCtxBtn = el('button', {
+            type: 'button',
+            className: 'vocasnap-more-btn',
+            text: 'Dịch câu này',
+            on: {
+              click: async () => {
+                translateCtxBtn.disabled = true;
+                translateCtxBtn.textContent = 'Đang dịch...';
+                const ctxResp = await sendRuntimeMessage({
+                  type: 'TRANSLATE_TEXT',
+                  text: result.contextSentence
+                });
+                if (contextOpts.requestId !== currentRequestId) return;
+                fillCtxTranslation(ctxResp);
+              }
+            }
+          });
+          ctxViEl.appendChild(translateCtxBtn);
+        }
+
+        contextSection = el(
+          'div',
+          { className: 'vocasnap-context-box' },
+          el('div', { className: 'vocasnap-primary-label', text: 'Trong câu này' }),
+          el('div', { className: 'vocasnap-context-orig' }, ...renderHighlightedText(result.contextSentence, result.query)),
+          ctxViEl
+        );
+      }
+
       const viDictSection =
         Array.isArray(result.viDict) && result.viDict.length > 0
           ? el(
               'div',
               { className: 'vocasnap-section' },
               el('div', { className: 'vocasnap-section-title', text: 'Nghĩa chi tiết (Anh - Việt)' }),
-              ...result.viDict.map((g) =>
-                el(
+              ...result.viDict.map((g) => {
+                const termsEl = el('span', {
+                  className: 'vocasnap-vidict-terms',
+                  text: g.terms.slice(0, 6).join(', ')
+                });
+                const moreBtn =
+                  g.terms.length > 6
+                    ? el('button', {
+                        type: 'button',
+                        className: 'vocasnap-more-btn',
+                        text: `+${g.terms.length - 6} nghĩa`,
+                        on: {
+                          click: () => {
+                            termsEl.textContent = g.terms.join(', ');
+                            moreBtn.remove();
+                          }
+                        }
+                      })
+                    : null;
+
+                return el(
                   'div',
                   { className: 'vocasnap-vidict-row' },
                   el('span', { className: 'vocasnap-pos-tag', text: g.pos || g.posEn }),
-                  el('span', { className: 'vocasnap-vidict-terms', text: g.terms.join(', ') })
-                )
-              )
+                  el('div', null, termsEl, moreBtn ? el('div', null, moreBtn) : null)
+                );
+              })
             )
           : null;
+
+      const buildDefItem = (d) => {
+        const defViHolder = el('div');
+        const transBtn = el('button', {
+          type: 'button',
+          className: 'vocasnap-def-trans-btn',
+          text: 'Dịch',
+          on: {
+            click: async () => {
+              transBtn.disabled = true;
+              transBtn.textContent = '...';
+              const resp = await sendRuntimeMessage({ type: 'TRANSLATE_TEXT', text: d.definition });
+              if (resp?.ok && resp.translation) {
+                defViHolder.className = 'vocasnap-def-vi';
+                defViHolder.textContent = `→ ${resp.translation}`;
+                transBtn.remove();
+              } else {
+                transBtn.disabled = false;
+                transBtn.textContent = 'Thử lại';
+              }
+            }
+          }
+        });
+
+        return el(
+          'li',
+          null,
+          el('div', { className: 'vocasnap-def-row' }, el('span', { text: d.definition }), transBtn),
+          defViHolder,
+          d.example ? el('div', { className: 'vocasnap-example', text: `“${d.example}”` }) : null
+        );
+      };
 
       const dictSection = dict?.meanings?.length
         ? el(
             'div',
             { className: 'vocasnap-section' },
-            el('div', { className: 'vocasnap-section-title', text: 'Từ điển Anh - Anh' }),
-            ...dict.meanings.map((m) =>
-              el(
+            el(
+              'div',
+              { className: 'vocasnap-section-title' },
+              'Từ điển Anh - Anh',
+              dict.lemma ? el('span', { className: 'vocasnap-lemma-tag', text: `(từ gốc: ${dict.lemma})` }) : null
+            ),
+            ...dict.meanings.map((m) => {
+              const initialDefs = m.definitions.slice(0, 2);
+              const extraDefs = m.definitions.slice(2);
+              const defList = el('ol', { className: 'vocasnap-def-list' }, ...initialDefs.map(buildDefItem));
+              const moreDefsBtn =
+                extraDefs.length > 0
+                  ? el('button', {
+                      type: 'button',
+                      className: 'vocasnap-more-btn',
+                      text: `Xem thêm ${extraDefs.length} định nghĩa`,
+                      on: {
+                        click: () => {
+                          extraDefs.forEach((d) => defList.appendChild(buildDefItem(d)));
+                          moreDefsBtn.remove();
+                        }
+                      }
+                    })
+                  : null;
+
+              return el(
                 'div',
                 { className: 'vocasnap-meaning-block' },
                 el('span', {
                   className: 'vocasnap-pos-tag',
                   text: `${m.partOfSpeechVi || m.partOfSpeech} · ${m.partOfSpeech}`
                 }),
-                el(
-                  'ol',
-                  { className: 'vocasnap-def-list' },
-                  ...m.definitions.map((d) =>
-                    el(
-                      'li',
-                      null,
-                      el('div', { text: d.definition }),
-                      d.example ? el('div', { className: 'vocasnap-example', text: `“${d.example}”` }) : null
-                    )
-                  )
-                ),
+                defList,
+                moreDefsBtn,
                 m.synonyms?.length
                   ? el(
                       'div',
@@ -967,8 +1401,8 @@
                       )
                     )
                   : null
-              )
-            )
+              );
+            })
           )
         : el('div', {
             className: 'vocasnap-footer-hint',
@@ -1000,12 +1434,15 @@
           el(
             'div',
             { className: 'vocasnap-primary-box' },
-            el('div', { className: 'vocasnap-primary-label', text: 'Nghĩa tiếng Việt' }),
-            el('div', {
-              className: 'vocasnap-primary-text',
-              text: result.translation || 'Chưa có bản dịch'
-            })
+            el(
+              'div',
+              { className: 'vocasnap-primary-head' },
+              el('div', { className: 'vocasnap-primary-label', text: 'Nghĩa tiếng Việt' }),
+              editBtn
+            ),
+            primaryBody
           ),
+          contextSection,
           viDictSection,
           dictSection
         )
@@ -1071,12 +1508,21 @@
     positionElement(card, anchorRect);
   }
 
-  async function performLookup(text, anchorRect) {
+  async function performLookup(text, anchorRect, contextSentence = '') {
     const requestId = ++currentRequestId;
     currentAnchorRect = anchorRect;
     showLoadingCard(text, anchorRect);
 
-    const resp = await sendRuntimeMessage({ type: 'LOOKUP', text });
+    const lookupPromise = sendRuntimeMessage({ type: 'LOOKUP', text });
+    const shouldTranslateCtx =
+      Boolean(contextSentence) &&
+      settings.contextTranslation !== false &&
+      isSingleWordLocal(text);
+    const ctxPromise = shouldTranslateCtx
+      ? sendRuntimeMessage({ type: 'TRANSLATE_TEXT', text: contextSentence })
+      : null;
+
+    const resp = await lookupPromise;
     if (requestId !== currentRequestId) return;
 
     if (!resp.ok) {
@@ -1084,7 +1530,9 @@
       return;
     }
 
-    renderResultCard(resp, anchorRect);
+    resp.contextSentence = contextSentence || '';
+    resp.contextTranslation = '';
+    renderResultCard(resp, anchorRect, { ctxPromise, requestId });
   }
 
   function getSelectionRect(selection) {
@@ -1149,10 +1597,12 @@
           height: 0
         };
 
+        const contextSentence = extractContextSentence(selection, text);
+
         if (settings.triggerMode === 'icon') {
-          showFloatingTrigger(text, anchorRect);
+          showFloatingTrigger(text, anchorRect, contextSentence);
         } else {
-          performLookup(text, anchorRect);
+          performLookup(text, anchorRect, contextSentence);
         }
       }, 150);
     },
@@ -1181,6 +1631,7 @@
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === 'CONTEXT_LOOKUP' && message.text) {
       const selection = getActiveSelection();
+      const contextSentence = extractContextSentence(selection, message.text);
       const anchorRect = getSelectionRect(selection) || currentAnchorRect || {
         left: lastMousePos.x,
         right: lastMousePos.x,
@@ -1189,7 +1640,7 @@
         width: 0,
         height: 0
       };
-      performLookup(message.text, anchorRect);
+      performLookup(message.text, anchorRect, contextSentence);
     }
   });
 
