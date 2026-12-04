@@ -42,6 +42,8 @@
             class="search-input"
             placeholder="Tìm từ tiếng Anh hoặc nghĩa tiếng Việt..."
           />
+          <div id="folderBar" class="folder-bar"></div>
+          <div id="folderPanel" class="folder-panel" hidden></div>
           <div class="filter-row">
             <div class="filter-pills">
               <button type="button" class="pill active" data-filter="all">Tất cả</button>
@@ -50,7 +52,7 @@
             </div>
             <div class="export-actions">
               <button type="button" id="exportCsvBtn" class="mini-btn" title="Xuất file CSV (Excel)">Xuất CSV</button>
-              <button type="button" id="exportJsonBtn" class="mini-btn" title="Xuất file JSON">Xuất JSON</button>
+              <button type="button" id="exportTxtBtn" class="mini-btn" title="Xuất file TXT (từ kèm nghĩa)">Xuất TXT</button>
               <button type="button" id="clearAllBtn" class="mini-btn danger" title="Xóa toàn bộ từ vựng">Xóa tất cả</button>
             </div>
           </div>
@@ -77,6 +79,10 @@
 
       <!-- Tab 3: Ôn tập (Flashcards) -->
       <section id="tab-flashcards" class="tab-panel">
+        <div class="fc-folder-row">
+          <label for="fcFolderSelect" class="fc-folder-label">📁 Ôn theo thư mục</label>
+          <select id="fcFolderSelect" class="folder-select"></select>
+        </div>
         <div class="fc-toolbar">
           <div class="filter-pills">
             <button type="button" class="fc-pill active" data-fc-filter="learning">Chưa thuộc</button>
@@ -102,6 +108,16 @@
               <input type="checkbox" id="settingEnabled" />
               <span class="slider"></span>
             </label>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Thư mục lưu mặc định</div>
+              <div class="setting-desc">Từ mới sẽ được lưu vào đây (có thể đổi ngay khi lưu)</div>
+            </div>
+            <select id="settingDefaultFolder" class="folder-select"></select>
           </div>
         </div>
 

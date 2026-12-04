@@ -388,6 +388,48 @@
       font-size: 11.5px;
       color: #94a3b8;
     }
+    .vocasnap-folder-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 14px;
+      background: #fafbff;
+      border-bottom: 1px solid #eef2ff;
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+    .vocasnap-folder-label {
+      color: #64748b;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .vocasnap-folder-select {
+      min-width: 0;
+      max-width: 220px;
+      height: 26px;
+      padding: 0 6px;
+      border-radius: 7px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      color: #334155;
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      outline: none;
+    }
+    .vocasnap-folder-select:focus {
+      border-color: #4f46e5;
+    }
+    .vocasnap-folder-status {
+      color: #059669;
+      font-size: 11.5px;
+      font-weight: 600;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    .vocasnap-folder-status.show {
+      opacity: 1;
+    }
   `;
 
   function el(tag, attrs, ...children) {
@@ -665,7 +707,87 @@
       example: firstDef?.example || '',
       audioUrl: dict?.audioUrl || '',
       sourceUrl: window.location.href,
-      sourceTitle: document.title || ''
+      sourceTitle: document.title || '',
+      folderId: typeof result.targetFolderId === 'string' ? result.targetFolderId : undefined
+    };
+  }
+
+  function buildFolderRow(result) {
+    if (!Array.isArray(result.folders)) result.folders = [];
+    if (result.targetFolderId === undefined) {
+      result.targetFolderId = result.saved ? result.savedFolderId || '' : result.defaultFolderId || '';
+    }
+
+    const label = el('span', { className: 'vocasnap-folder-label' });
+    const status = el('span', { className: 'vocasnap-folder-status', text: 'Đã chuyển ✓' });
+    const select = el('select', { className: 'vocasnap-folder-select', title: 'Chọn thư mục để lưu từ' });
+    let statusTimer = null;
+
+    const updateLabel = () => {
+      label.textContent = result.saved ? '📁 Đã lưu trong:' : '📁 Lưu vào:';
+    };
+
+    const fillOptions = () => {
+      select.replaceChildren(
+        el('option', { value: '', text: 'Chưa phân loại' }),
+        ...result.folders.map((f) => el('option', { value: f.id, text: f.name })),
+        el('option', { value: '__new__', text: '＋ Tạo thư mục mới…' })
+      );
+      if (!result.folders.some((f) => f.id === result.targetFolderId)) result.targetFolderId = '';
+      select.value = result.targetFolderId;
+    };
+
+    select.addEventListener('change', async () => {
+      let value = select.value;
+
+      if (value === '__new__') {
+        let name = null;
+        try {
+          name = window.prompt('Tên thư mục mới (VD: IELTS, Công việc...):');
+        } catch {
+          name = null;
+        }
+        if (!name || !name.trim()) {
+          select.value = result.targetFolderId;
+          return;
+        }
+        const resp = await sendRuntimeMessage({ type: 'CREATE_FOLDER', name });
+        if (!resp.ok) {
+          try {
+            window.alert(resp.error || 'Không thể tạo thư mục.');
+          } catch {
+            // Ignore dialogs blocked by the page
+          }
+          select.value = result.targetFolderId;
+          return;
+        }
+        result.folders = resp.folders;
+        value = resp.folder.id;
+        result.targetFolderId = value;
+        fillOptions();
+      }
+
+      result.targetFolderId = value;
+      if (!result.saved) return;
+
+      const resp = await sendRuntimeMessage({
+        type: 'UPDATE_VOCAB',
+        id: result.savedId,
+        patch: { folderId: value }
+      });
+      if (resp.ok) {
+        status.classList.add('show');
+        clearTimeout(statusTimer);
+        statusTimer = setTimeout(() => status.classList.remove('show'), 1400);
+      }
+    });
+
+    updateLabel();
+    fillOptions();
+
+    return {
+      row: el('div', { className: 'vocasnap-folder-row' }, label, select, status),
+      updateLabel
     };
   }
 
@@ -727,6 +849,8 @@
         ? '☆ Lưu từ'
         : '☆ Lưu câu';
 
+    const folderUi = buildFolderRow(result);
+
     const saveBtn = el('button', {
       type: 'button',
       className: `vocasnap-btn vocasnap-btn-save${result.saved ? ' saved' : ''}`,
@@ -745,6 +869,7 @@
               lastResult.saved = false;
               saveBtn.classList.remove('saved');
               saveBtn.textContent = isWord ? '☆ Lưu từ' : '☆ Lưu câu';
+              folderUi.updateLabel();
             }
           } else {
             const resp = await sendRuntimeMessage({
@@ -756,6 +881,7 @@
               lastResult.savedId = resp.item?.id || lastResult.savedId;
               saveBtn.classList.add('saved');
               saveBtn.textContent = '★ Đã lưu';
+              folderUi.updateLabel();
             }
           }
           saveBtn.disabled = false;
@@ -867,6 +993,7 @@
           ),
           el('div', { className: 'vocasnap-actions' }, speakBtn, saveBtn, closeBtn)
         ),
+        folderUi.row,
         el(
           'div',
           { className: 'vocasnap-body' },
@@ -917,6 +1044,7 @@
           ),
           el('div', { className: 'vocasnap-actions' }, speakBtn, copyBtn, saveBtn, closeBtn)
         ),
+        folderUi.row,
         el(
           'div',
           { className: 'vocasnap-body' },

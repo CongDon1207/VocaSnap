@@ -1,8 +1,11 @@
 const DEFAULT_SETTINGS = {
   enabled: true,
   triggerMode: 'auto',
-  disabledDomains: []
+  disabledDomains: [],
+  defaultFolderId: ''
 };
+
+const MAX_FOLDER_NAME = 40;
 
 const POS_VI_MAP = {
   noun: 'Danh từ',
@@ -296,6 +299,70 @@ async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(settings || {}) };
 }
 
+async function getFolders() {
+  const { folders } = await getStorageData(['folders']);
+  return Array.isArray(folders) ? folders : [];
+}
+
+function resolveFolderId(folderId, folders) {
+  if (typeof folderId !== 'string' || !folderId) return '';
+  return folders.some((f) => f.id === folderId) ? folderId : '';
+}
+
+function cleanFolderName(name) {
+  return String(name || '').trim().replace(/\s+/g, ' ').slice(0, MAX_FOLDER_NAME);
+}
+
+function generateFolderId() {
+  return `f_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
+
+async function handleCreateFolder(rawName) {
+  const name = cleanFolderName(rawName);
+  if (!name) return { ok: false, error: 'Tên thư mục không được để trống.' };
+
+  const folders = await getFolders();
+  const duplicate = folders.find((f) => f.name.toLowerCase() === name.toLowerCase());
+  if (duplicate) return { ok: false, error: `Thư mục "${duplicate.name}" đã tồn tại.` };
+
+  const folder = { id: generateFolderId(), name, createdAt: Date.now() };
+  const updated = [...folders, folder];
+  await chrome.storage.local.set({ folders: updated });
+  return { ok: true, folder, folders: updated };
+}
+
+async function handleRenameFolder(id, rawName) {
+  const name = cleanFolderName(rawName);
+  if (!id) return { ok: false, error: 'Thiếu ID thư mục.' };
+  if (!name) return { ok: false, error: 'Tên thư mục không được để trống.' };
+
+  const folders = await getFolders();
+  if (!folders.some((f) => f.id === id)) return { ok: false, error: 'Không tìm thấy thư mục.' };
+  const duplicate = folders.find((f) => f.id !== id && f.name.toLowerCase() === name.toLowerCase());
+  if (duplicate) return { ok: false, error: `Thư mục "${duplicate.name}" đã tồn tại.` };
+
+  const updated = folders.map((f) => (f.id === id ? { ...f, name } : f));
+  await chrome.storage.local.set({ folders: updated });
+  return { ok: true, folders: updated };
+}
+
+async function handleDeleteFolder(id) {
+  if (!id) return { ok: false, error: 'Thiếu ID thư mục.' };
+  const [folders, vocabList, settings] = await Promise.all([getFolders(), getVocabList(), getSettings()]);
+
+  const updatedFolders = folders.filter((f) => f.id !== id);
+  // Words inside the deleted folder are kept and moved back to "Chưa phân loại"
+  const updatedVocab = vocabList.map((v) => (v.folderId === id ? { ...v, folderId: '' } : v));
+  const updatedSettings = settings.defaultFolderId === id ? { ...settings, defaultFolderId: '' } : settings;
+
+  await chrome.storage.local.set({
+    folders: updatedFolders,
+    vocabList: updatedVocab,
+    settings: updatedSettings
+  });
+  return { ok: true, folders: updatedFolders, vocabList: updatedVocab, settings: updatedSettings };
+}
+
 function setCache(key, value) {
   if (lookupCache.has(key)) {
     lookupCache.delete(key);
@@ -336,14 +403,17 @@ async function handleLookup(rawText) {
     setCache(cacheKey, baseResult);
   }
 
-  const vocabList = await getVocabList();
+  const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
   const targetId = normalizeVocabId(baseResult.query);
   const existing = vocabList.find((item) => item.id === targetId);
 
   return {
     ...baseResult,
     saved: Boolean(existing),
-    savedId: existing ? existing.id : targetId
+    savedId: existing ? existing.id : targetId,
+    savedFolderId: existing ? resolveFolderId(existing.folderId, folders) : '',
+    defaultFolderId: resolveFolderId(settings.defaultFolderId, folders),
+    folders
   };
 }
 
@@ -354,9 +424,19 @@ async function handleSaveVocab(item) {
   }
 
   const id = normalizeVocabId(wordText);
-  const vocabList = await getVocabList();
+  const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
   const existingIndex = vocabList.findIndex((v) => v.id === id);
   const prev = existingIndex >= 0 ? vocabList[existingIndex] : null;
+
+  let folderId;
+  if (typeof item.folderId === 'string') {
+    folderId = item.folderId;
+  } else if (prev) {
+    folderId = prev.folderId || '';
+  } else {
+    folderId = settings.defaultFolderId || '';
+  }
+  folderId = resolveFolderId(folderId, folders);
 
   const entry = {
     id,
@@ -373,6 +453,7 @@ async function handleSaveVocab(item) {
     sourceTitle: item.sourceTitle || prev?.sourceTitle || '',
     note: typeof item.note === 'string' ? item.note : prev?.note || '',
     mastered: typeof item.mastered === 'boolean' ? item.mastered : prev?.mastered || false,
+    folderId,
     createdAt: prev?.createdAt || Date.now()
   };
 
@@ -394,13 +475,15 @@ async function handleRemoveVocab(id) {
 async function handleUpdateVocab(id, patch) {
   if (!id) return { ok: false, error: 'Thiếu ID từ vựng.' };
   const vocabList = await getVocabList();
+  const folders = typeof patch?.folderId === 'string' ? await getFolders() : null;
   let updatedItem = null;
   const updated = vocabList.map((v) => {
     if (v.id !== id) return v;
     updatedItem = {
       ...v,
       ...(typeof patch?.mastered === 'boolean' ? { mastered: patch.mastered } : {}),
-      ...(typeof patch?.note === 'string' ? { note: patch.note } : {})
+      ...(typeof patch?.note === 'string' ? { note: patch.note } : {}),
+      ...(folders ? { folderId: resolveFolderId(patch.folderId, folders) } : {})
     };
     return updatedItem;
   });
@@ -414,12 +497,15 @@ async function handleUpdateVocab(id, patch) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const current = await getStorageData(['settings', 'vocabList']);
+  const current = await getStorageData(['settings', 'vocabList', 'folders']);
   if (!current.settings) {
     await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
   }
   if (!Array.isArray(current.vocabList)) {
     await chrome.storage.local.set({ vocabList: [] });
+  }
+  if (!Array.isArray(current.folders)) {
+    await chrome.storage.local.set({ folders: [] });
   }
 
   chrome.contextMenus.removeAll(() => {
@@ -463,8 +549,25 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           break;
         }
         case 'GET_VOCAB': {
-          const vocabList = await getVocabList();
-          sendResponse({ ok: true, vocabList });
+          const [vocabList, folders] = await Promise.all([getVocabList(), getFolders()]);
+          sendResponse({ ok: true, vocabList, folders });
+          break;
+        }
+        case 'GET_FOLDERS': {
+          const folders = await getFolders();
+          sendResponse({ ok: true, folders });
+          break;
+        }
+        case 'CREATE_FOLDER': {
+          sendResponse(await handleCreateFolder(message.name));
+          break;
+        }
+        case 'RENAME_FOLDER': {
+          sendResponse(await handleRenameFolder(message.id, message.name));
+          break;
+        }
+        case 'DELETE_FOLDER': {
+          sendResponse(await handleDeleteFolder(message.id));
           break;
         }
         case 'UPDATE_VOCAB': {

@@ -13,7 +13,11 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
   - Có nút **Sao chép**, nút **Đọc tiếng Anh**, và mục xem lại văn bản gốc.
 - **Lưu & quản lý sổ từ vựng**:
   - Bấm **Lưu từ / Lưu câu** ngay trên khung nổi.
-  - Tìm kiếm, lọc (`Tất cả`, `Chưa thuộc`, `Đã thuộc`), thêm ghi chú cá nhân, xuất file **CSV (Excel)** hoặc **JSON**.
+  - Tìm kiếm, lọc (`Tất cả`, `Chưa thuộc`, `Đã thuộc`), thêm ghi chú cá nhân, xuất file **CSV (Excel)** hoặc **TXT**.
+- **Thư mục từ vựng**:
+  - Tạo, đổi tên, xóa thư mục ngay ở tab **Từ vựng** (bấm `＋ Thư mục`). Xóa thư mục thì các từ bên trong được chuyển về `Chưa phân loại`, không bị mất.
+  - Chọn thư mục ngay khi lưu (mục **📁 Lưu vào** trên khung tra từ, có cả tùy chọn tạo thư mục mới), hoặc chuyển từ đã lưu sang thư mục khác bằng menu 📁 trên mỗi thẻ.
+  - Đặt **thư mục lưu mặc định** trong tab Cài đặt, ôn flashcard theo từng thư mục, xuất CSV/TXT theo thư mục đang xem.
 - **Ôn tập bằng Flashcard**:
   - Lật thẻ để ôn từ vựng đã lưu, trộn thẻ ngẫu nhiên và đánh dấu mức độ ghi nhớ.
 - **Menu chuột phải & Cài đặt linh hoạt**:

@@ -3,8 +3,13 @@
   let settings = {
     enabled: true,
     triggerMode: 'auto',
-    disabledDomains: []
+    disabledDomains: [],
+    defaultFolderId: ''
   };
+  let folders = [];
+  let folderFilter = 'all'; // 'all' | 'none' | folderId
+  let folderPanelMode = null; // null | 'create' | 'rename'
+  let fcFolder = 'all';
   let vocabFilter = 'all';
   let searchQuery = '';
   let fcFilter = 'learning';
@@ -19,7 +24,7 @@
   const vocabSearch = document.getElementById('vocabSearch');
   const vocabListContainer = document.getElementById('vocabListContainer');
   const exportCsvBtn = document.getElementById('exportCsvBtn');
-  const exportJsonBtn = document.getElementById('exportJsonBtn');
+  const exportTxtBtn = document.getElementById('exportTxtBtn');
   const clearAllBtn = document.getElementById('clearAllBtn');
 
   const quickInput = document.getElementById('quickInput');
@@ -35,6 +40,13 @@
   const currentDomainDesc = document.getElementById('currentDomainDesc');
   const toggleCurrentDomainBtn = document.getElementById('toggleCurrentDomainBtn');
   const disabledDomainsList = document.getElementById('disabledDomainsList');
+
+  const folderBar = document.getElementById('folderBar');
+  const folderPanel = document.getElementById('folderPanel');
+  const fcFolderSelect = document.getElementById('fcFolderSelect');
+  const settingDefaultFolder = document.getElementById('settingDefaultFolder');
+
+  const UNCATEGORIZED_LABEL = 'Chưa phân loại';
 
   function escapeHtml(str) {
     return String(str ?? '')
@@ -85,9 +97,229 @@
     vocabCountBadge.textContent = `${vocabList.length} từ`;
   }
 
+  /* Folders */
+  function folderIdOf(item) {
+    const id = item?.folderId || '';
+    return id && folders.some((f) => f.id === id) ? id : '';
+  }
+
+  function folderName(id) {
+    if (!id) return UNCATEGORIZED_LABEL;
+    return folders.find((f) => f.id === id)?.name || UNCATEGORIZED_LABEL;
+  }
+
+  function matchesFolder(item, filter) {
+    if (filter === 'all') return true;
+    if (filter === 'none') return folderIdOf(item) === '';
+    return folderIdOf(item) === filter;
+  }
+
+  function isValidFolderFilter(filter) {
+    if (filter === 'all') return true;
+    if (filter === 'none') return folders.length > 0;
+    return folders.some((f) => f.id === filter);
+  }
+
+  function folderEntries() {
+    return [['', UNCATEGORIZED_LABEL], ...folders.map((f) => [f.id, f.name])];
+  }
+
+  function buildOptions(entries, selected) {
+    return entries
+      .map(
+        ([value, label]) =>
+          `<option value="${escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(label)}</option>`
+      )
+      .join('');
+  }
+
+  function renderFolderBar(scrollToActive = false) {
+    if (!isValidFolderFilter(folderFilter)) folderFilter = 'all';
+
+    const counts = new Map();
+    let noneCount = 0;
+    vocabList.forEach((v) => {
+      const id = folderIdOf(v);
+      if (id) counts.set(id, (counts.get(id) || 0) + 1);
+      else noneCount++;
+    });
+
+    const chips = [{ key: 'all', label: 'Tất cả', count: vocabList.length }];
+    if (folders.length > 0) {
+      chips.push({ key: 'none', label: UNCATEGORIZED_LABEL, count: noneCount });
+      folders.forEach((f) => chips.push({ key: f.id, label: f.name, count: counts.get(f.id) || 0, isFolder: true }));
+    }
+
+    folderBar.innerHTML =
+      chips
+        .map(
+          (c) => `
+            <button type="button" class="folder-chip ${folderFilter === c.key ? 'active' : ''}" data-folder="${escapeHtml(c.key)}" title="${escapeHtml(c.label)}">
+              ${c.isFolder ? '<span class="folder-chip-icon">📁</span>' : ''}
+              <span class="folder-chip-name">${escapeHtml(c.label)}</span>
+              <span class="folder-chip-count">${c.count}</span>
+            </button>
+          `
+        )
+        .join('') +
+      `<button type="button" class="folder-chip folder-chip-add" id="addFolderBtn" title="Tạo thư mục mới">＋ Thư mục</button>`;
+
+    folderBar.querySelectorAll('.folder-chip[data-folder]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        folderFilter = chip.getAttribute('data-folder');
+        folderPanelMode = null;
+        renderVocabList();
+      });
+    });
+
+    document.getElementById('addFolderBtn').addEventListener('click', () => {
+      folderPanelMode = 'create';
+      renderFolderPanel();
+    });
+
+    if (scrollToActive) {
+      const active = folderBar.querySelector('.folder-chip.active');
+      if (active) {
+        folderBar.scrollLeft = active.offsetLeft - folderBar.clientWidth / 2 + active.offsetWidth / 2;
+      }
+    }
+  }
+
+  function renderFolderPanel(errorMsg = '', draftValue = null) {
+    const activeFolder = folders.find((f) => f.id === folderFilter);
+    if (folderPanelMode === 'rename' && !activeFolder) folderPanelMode = null;
+
+    if (folderPanelMode) {
+      const isRename = folderPanelMode === 'rename';
+      const value = draftValue !== null ? draftValue : isRename ? activeFolder.name : '';
+      folderPanel.hidden = false;
+      folderPanel.innerHTML = `
+        <form class="folder-form" id="folderForm">
+          <input
+            type="text"
+            id="folderNameInput"
+            class="folder-name-input"
+            maxlength="40"
+            placeholder="${isRename ? 'Tên mới cho thư mục' : 'Tên thư mục, VD: IELTS, Công việc...'}"
+            value="${escapeHtml(value)}"
+          />
+          <button type="submit" class="mini-btn primary">${isRename ? 'Lưu' : 'Tạo'}</button>
+          <button type="button" class="mini-btn" id="folderCancelBtn">Hủy</button>
+        </form>
+        ${errorMsg ? `<div class="folder-error">${escapeHtml(errorMsg)}</div>` : ''}
+      `;
+
+      const form = document.getElementById('folderForm');
+      const input = document.getElementById('folderNameInput');
+      const cancel = () => {
+        folderPanelMode = null;
+        renderFolderPanel();
+      };
+
+      input.focus();
+      if (isRename && draftValue === null) input.select();
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          cancel();
+        }
+      });
+      document.getElementById('folderCancelBtn').addEventListener('click', cancel);
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (!name) {
+          renderFolderPanel('Vui lòng nhập tên thư mục.', input.value);
+          return;
+        }
+        const resp = await sendMessage(
+          isRename
+            ? { type: 'RENAME_FOLDER', id: activeFolder.id, name }
+            : { type: 'CREATE_FOLDER', name }
+        );
+        if (!resp.ok) {
+          renderFolderPanel(resp.error || 'Không thể lưu thư mục.', input.value);
+          return;
+        }
+        folders = resp.folders;
+        if (!isRename && resp.folder) folderFilter = resp.folder.id;
+        folderPanelMode = null;
+        refreshAll();
+        renderFolderBar(true);
+      });
+      return;
+    }
+
+    if (activeFolder) {
+      const count = vocabList.filter((v) => folderIdOf(v) === activeFolder.id).length;
+      folderPanel.hidden = false;
+      folderPanel.innerHTML = `
+        <div class="folder-info">
+          <span class="folder-info-name" title="${escapeHtml(activeFolder.name)}">📁 ${escapeHtml(activeFolder.name)}</span>
+          <span class="folder-info-count">${count} từ</span>
+        </div>
+        <div class="folder-actions">
+          <button type="button" class="mini-btn" id="renameFolderBtn">Đổi tên</button>
+          <button type="button" class="mini-btn danger" id="deleteFolderBtn">Xóa thư mục</button>
+        </div>
+      `;
+
+      document.getElementById('renameFolderBtn').addEventListener('click', () => {
+        folderPanelMode = 'rename';
+        renderFolderPanel();
+      });
+
+      document.getElementById('deleteFolderBtn').addEventListener('click', async () => {
+        const msg = count > 0
+          ? `Xóa thư mục "${activeFolder.name}"?\n${count} từ bên trong sẽ được chuyển về "${UNCATEGORIZED_LABEL}" (không bị mất).`
+          : `Xóa thư mục "${activeFolder.name}"?`;
+        if (!window.confirm(msg)) return;
+        const resp = await sendMessage({ type: 'DELETE_FOLDER', id: activeFolder.id });
+        if (resp.ok) {
+          folders = resp.folders;
+          vocabList = resp.vocabList;
+          if (resp.settings) settings = { ...settings, ...resp.settings };
+          folderFilter = 'all';
+          refreshAll();
+        }
+      });
+      return;
+    }
+
+    folderPanel.hidden = true;
+    folderPanel.innerHTML = '';
+  }
+
+  function renderFcFolderSelect() {
+    if (!isValidFolderFilter(fcFolder)) fcFolder = 'all';
+    const entries = [['all', 'Tất cả thư mục']];
+    if (folders.length > 0) {
+      entries.push(['none', UNCATEGORIZED_LABEL], ...folders.map((f) => [f.id, f.name]));
+    }
+    fcFolderSelect.innerHTML = buildOptions(entries, fcFolder);
+    fcFolderSelect.parentElement.hidden = folders.length === 0;
+  }
+
+  function renderDefaultFolderSelect() {
+    const current = folders.some((f) => f.id === settings.defaultFolderId) ? settings.defaultFolderId : '';
+    settingDefaultFolder.innerHTML = buildOptions(folderEntries(), current);
+    settingDefaultFolder.disabled = folders.length === 0;
+    settingDefaultFolder.title = folders.length === 0 ? 'Hãy tạo thư mục ở tab Từ vựng trước' : '';
+  }
+
+  function refreshAll({ resetDeck = false } = {}) {
+    renderVocabList();
+    renderFcFolderSelect();
+    rebuildFlashcardDeck(resetDeck);
+    renderDefaultFolderSelect();
+    if (lastQuickResult?.ok) renderQuickResult(lastQuickResult);
+  }
+
   function getFilteredVocab() {
     const q = searchQuery.trim().toLowerCase();
     return vocabList.filter((item) => {
+      if (!matchesFolder(item, folderFilter)) return false;
       if (vocabFilter === 'learning' && item.mastered) return false;
       if (vocabFilter === 'mastered' && !item.mastered) return false;
       if (!q) return true;
@@ -101,13 +333,25 @@
 
   function renderVocabList() {
     updateCountBadge();
+    renderFolderBar();
+    if (!folderPanelMode) renderFolderPanel();
     const items = getFilteredVocab();
 
     if (items.length === 0) {
+      const folderItemsCount = vocabList.filter((v) => matchesFolder(v, folderFilter)).length;
+      let title = 'Không tìm thấy kết quả phù hợp';
+      let desc = 'Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc.';
+      if (vocabList.length === 0) {
+        title = 'Chưa có từ vựng nào được lưu';
+        desc = 'Bôi đen từ tiếng Anh trên trang web hoặc dùng tab Tra nhanh rồi bấm "Lưu từ".';
+      } else if (folderItemsCount === 0 && folderFilter !== 'all') {
+        title = 'Thư mục này chưa có từ nào';
+        desc = 'Khi lưu từ, chọn thư mục ở mục "📁 Lưu vào", hoặc chuyển từ có sẵn bằng menu 📁 trên mỗi thẻ.';
+      }
       vocabListContainer.innerHTML = `
         <div class="empty-state">
-          <div class="empty-title">${vocabList.length === 0 ? 'Chưa có từ vựng nào được lưu' : 'Không tìm thấy kết quả phù hợp'}</div>
-          <div>${vocabList.length === 0 ? 'Bôi đen từ tiếng Anh trên trang web hoặc dùng tab Tra nhanh rồi bấm "Lưu từ".' : 'Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc.'}</div>
+          <div class="empty-title">${escapeHtml(title)}</div>
+          <div>${escapeHtml(desc)}</div>
         </div>
       `;
       return;
@@ -119,6 +363,12 @@
         const posHtml = item.partOfSpeech ? `<span class="pos-badge">${escapeHtml(item.partOfSpeech)}</span>` : '';
         const enHtml = item.enDefinition ? `<div class="vocab-en">${escapeHtml(item.enDefinition)}</div>` : '';
         const exHtml = item.example ? `<div class="vocab-ex">“${escapeHtml(item.example)}”</div>` : '';
+        const folderSelectHtml = folders.length
+          ? `<select class="folder-select vocab-folder-select" title="Chuyển sang thư mục khác">${buildOptions(
+              folderEntries().map(([v, l]) => [v, `📁 ${l}`]),
+              folderIdOf(item)
+            )}</select>`
+          : '';
 
         return `
           <article class="vocab-card ${item.mastered ? 'mastered' : ''}" data-id="${escapeHtml(item.id)}">
@@ -143,6 +393,7 @@
                 placeholder="Thêm ghi chú cá nhân..."
                 value="${escapeHtml(item.note || '')}"
               />
+              ${folderSelectHtml}
             </div>
           </article>
         `;
@@ -191,6 +442,21 @@
           vocabList = resp.vocabList;
         }
       });
+
+      const folderSelect = card.querySelector('.vocab-folder-select');
+      if (folderSelect) {
+        folderSelect.addEventListener('change', async () => {
+          const resp = await sendMessage({
+            type: 'UPDATE_VOCAB',
+            id,
+            patch: { folderId: folderSelect.value }
+          });
+          if (resp.ok) {
+            vocabList = resp.vocabList;
+            refreshAll();
+          }
+        });
+      }
     });
   }
 
@@ -211,10 +477,22 @@
     return `"${s}"`;
   }
 
+  function getExportItems() {
+    return vocabList.filter((v) => matchesFolder(v, folderFilter));
+  }
+
+  function getExportBaseName() {
+    if (folderFilter === 'all') return 'vocasnap-vocabulary';
+    const label = folderFilter === 'none' ? 'chua-phan-loai' : folderName(folderFilter);
+    const safe = label.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, '-');
+    return `vocasnap-${safe}`;
+  }
+
   exportCsvBtn.addEventListener('click', () => {
-    if (vocabList.length === 0) return;
-    const headers = ['Word', 'Phonetic', 'PartOfSpeech', 'Vietnamese', 'EnglishDefinition', 'Example', 'Note', 'Mastered', 'SourceURL'];
-    const rows = vocabList.map((v) =>
+    const items = getExportItems();
+    if (items.length === 0) return;
+    const headers = ['Word', 'Phonetic', 'PartOfSpeech', 'Vietnamese', 'EnglishDefinition', 'Example', 'Note', 'Folder', 'Mastered', 'SourceURL'];
+    const rows = items.map((v) =>
       [
         csvEscape(v.word),
         csvEscape(v.phonetic),
@@ -223,27 +501,48 @@
         csvEscape(v.enDefinition),
         csvEscape(v.example),
         csvEscape(v.note),
+        csvEscape(folderName(folderIdOf(v))),
         csvEscape(v.mastered ? 'Yes' : 'No'),
         csvEscape(v.sourceUrl)
       ].join(',')
     );
     const csv = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    downloadFile('vocasnap-vocabulary.csv', csv, 'text/csv;charset=utf-8;');
+    downloadFile(`${getExportBaseName()}.csv`, csv, 'text/csv;charset=utf-8;');
   });
 
-  exportJsonBtn.addEventListener('click', () => {
-    if (vocabList.length === 0) return;
-    downloadFile('vocasnap-vocabulary.json', JSON.stringify(vocabList, null, 2), 'application/json;charset=utf-8;');
+  exportTxtBtn.addEventListener('click', () => {
+    const items = getExportItems();
+    if (items.length === 0) return;
+    const lines = items.map((v) => {
+      const normalize = (s) => String(s ?? '').replace(/\s*\r?\n\s*/g, ' ').trim();
+      const word = normalize(v.word);
+      const phonetic = (v.phonetic || '').trim();
+      const pos = (v.partOfSpeech || '').trim();
+      const meaning = normalize(v.viMeaning);
+      const note = normalize(v.note);
+
+      let left = word;
+      if (phonetic) left += ` ${phonetic}`;
+      if (pos) left += ` (${pos})`;
+
+      const rightParts = [];
+      if (meaning) rightParts.push(meaning);
+      if (note) rightParts.push(`Ghi chú: ${note}`);
+      const right = rightParts.join(' | ');
+
+      return right ? `${left}: ${right}` : left;
+    });
+    const txt = '\uFEFF' + lines.join('\r\n');
+    downloadFile(`${getExportBaseName()}.txt`, txt, 'text/plain;charset=utf-8;');
   });
 
   clearAllBtn.addEventListener('click', async () => {
     if (vocabList.length === 0) return;
-    if (!window.confirm('Bạn có chắc muốn xóa toàn bộ từ vựng đã lưu?')) return;
+    if (!window.confirm('Bạn có chắc muốn xóa toàn bộ từ vựng đã lưu (ở mọi thư mục)?')) return;
     const resp = await sendMessage({ type: 'CLEAR_VOCAB' });
     if (resp.ok) {
       vocabList = [];
-      renderVocabList();
-      rebuildFlashcardDeck(true);
+      refreshAll({ resetDeck: true });
     }
   });
 
@@ -266,7 +565,8 @@
       example: firstDef?.example || '',
       audioUrl: res.dictionary?.audioUrl || '',
       sourceUrl: '',
-      sourceTitle: 'Tra nhanh trong tiện ích'
+      sourceTitle: 'Tra nhanh trong tiện ích',
+      folderId: res.targetFolderId || ''
     };
   }
 
@@ -276,6 +576,17 @@
       quickResultContainer.innerHTML = `<div class="result-card">${escapeHtml(res.error || 'Không thể tra cứu.')}</div>`;
       return;
     }
+
+    if (Array.isArray(res.folders)) {
+      folders = res.folders;
+      delete res.folders;
+    }
+    // Keep save state & folder in sync with the latest vocab list
+    const savedItem = vocabList.find((v) => v.id === res.savedId);
+    res.saved = Boolean(savedItem);
+    if (res.targetFolderId === undefined) res.targetFolderId = res.defaultFolderId || '';
+    if (savedItem) res.targetFolderId = folderIdOf(savedItem);
+    if (!folders.some((f) => f.id === res.targetFolderId)) res.targetFolderId = '';
 
     const isWord = res.mode === 'word';
     const dict = res.dictionary;
@@ -329,6 +640,16 @@
             </button>
           </div>
         </div>
+        ${
+          folders.length
+            ? `
+              <div class="quick-folder-row">
+                <span id="quickFolderLabel" class="quick-folder-label">${res.saved ? '📁 Đã lưu trong:' : '📁 Lưu vào:'}</span>
+                <select id="quickFolderSelect" class="folder-select">${buildOptions(folderEntries(), res.targetFolderId)}</select>
+              </div>
+            `
+            : ''
+        }
         <div class="result-primary">${escapeHtml(res.translation || '')}</div>
         ${viDictHtml}
         ${dictHtml}
@@ -340,6 +661,32 @@
     });
 
     const saveBtn = document.getElementById('quickSaveBtn');
+    const quickFolderSelect = document.getElementById('quickFolderSelect');
+    const quickFolderLabel = document.getElementById('quickFolderLabel');
+    const updateFolderLabel = () => {
+      if (quickFolderLabel) {
+        quickFolderLabel.textContent = lastQuickResult?.saved ? '📁 Đã lưu trong:' : '📁 Lưu vào:';
+      }
+    };
+
+    if (quickFolderSelect) {
+      quickFolderSelect.addEventListener('change', async () => {
+        if (!lastQuickResult) return;
+        lastQuickResult.targetFolderId = quickFolderSelect.value;
+        if (!lastQuickResult.saved) return;
+        const resp = await sendMessage({
+          type: 'UPDATE_VOCAB',
+          id: lastQuickResult.savedId,
+          patch: { folderId: quickFolderSelect.value }
+        });
+        if (resp.ok) {
+          vocabList = resp.vocabList;
+          renderVocabList();
+          rebuildFlashcardDeck(false);
+        }
+      });
+    }
+
     saveBtn.addEventListener('click', async () => {
       if (!lastQuickResult) return;
       saveBtn.disabled = true;
@@ -350,6 +697,7 @@
           vocabList = resp.vocabList;
           saveBtn.classList.remove('saved');
           saveBtn.textContent = isWord ? '☆ Lưu từ' : '☆ Lưu câu';
+          updateFolderLabel();
           renderVocabList();
           rebuildFlashcardDeck(false);
         }
@@ -364,6 +712,7 @@
           vocabList = resp.vocabList;
           saveBtn.classList.add('saved');
           saveBtn.textContent = '★ Đã lưu';
+          updateFolderLabel();
           renderVocabList();
           rebuildFlashcardDeck(false);
         }
@@ -395,7 +744,9 @@
 
   /* Flashcards */
   function rebuildFlashcardDeck(resetIndex = true) {
-    fcDeck = vocabList.filter((v) => (fcFilter === 'learning' ? !v.mastered : true));
+    fcDeck = vocabList.filter(
+      (v) => matchesFolder(v, fcFolder) && (fcFilter === 'learning' ? !v.mastered : true)
+    );
     if (resetIndex) {
       fcIndex = 0;
       fcFlipped = false;
@@ -409,10 +760,20 @@
   function renderFlashcards() {
     if (fcDeck.length === 0) {
       fcCounter.textContent = '0 / 0';
+      const poolCount = vocabList.filter((v) => matchesFolder(v, fcFolder)).length;
+      let title = 'Tuyệt vời! Bạn đã thuộc hết các từ';
+      let desc = 'Chuyển sang bộ lọc "Tất cả" để ôn lại toàn bộ.';
+      if (vocabList.length === 0) {
+        title = 'Chưa có từ để ôn tập';
+        desc = 'Hãy lưu từ vựng khi đọc báo hoặc dùng tab Tra nhanh.';
+      } else if (poolCount === 0) {
+        title = 'Thư mục này chưa có từ nào';
+        desc = 'Chọn thư mục khác hoặc "Tất cả thư mục".';
+      }
       flashcardStage.innerHTML = `
         <div class="empty-state">
-          <div class="empty-title">${vocabList.length === 0 ? 'Chưa có từ để ôn tập' : 'Tuyệt vời! Bạn đã thuộc hết các từ'}</div>
-          <div>${vocabList.length === 0 ? 'Hãy lưu từ vựng khi đọc báo hoặc dùng tab Tra nhanh.' : 'Chuyển sang bộ lọc "Tất cả" để ôn lại toàn bộ.'}</div>
+          <div class="empty-title">${escapeHtml(title)}</div>
+          <div>${escapeHtml(desc)}</div>
         </div>
       `;
       return;
@@ -513,6 +874,7 @@
     if (resp.ok && resp.settings) {
       settings = resp.settings;
       renderSettings();
+      renderDefaultFolderSelect();
     }
   }
 
@@ -567,6 +929,12 @@
 
   masterToggle.addEventListener('change', () => saveSettings({ enabled: masterToggle.checked }));
   settingEnabled.addEventListener('change', () => saveSettings({ enabled: settingEnabled.checked }));
+  settingDefaultFolder.addEventListener('change', () => saveSettings({ defaultFolderId: settingDefaultFolder.value }));
+
+  fcFolderSelect.addEventListener('change', () => {
+    fcFolder = fcFolderSelect.value;
+    rebuildFlashcardDeck(true);
+  });
 
   document.querySelectorAll('input[name="triggerMode"]').forEach((radio) => {
     radio.addEventListener('change', () => {
@@ -627,6 +995,9 @@
     if (vocabResp.ok && Array.isArray(vocabResp.vocabList)) {
       vocabList = vocabResp.vocabList;
     }
+    if (vocabResp.ok && Array.isArray(vocabResp.folders)) {
+      folders = vocabResp.folders;
+    }
     if (settingsResp.ok && settingsResp.settings) {
       settings = { ...settings, ...settingsResp.settings };
     }
@@ -641,9 +1012,8 @@
       currentHostname = '';
     }
 
-    renderVocabList();
-    rebuildFlashcardDeck(true);
     renderSettings();
+    refreshAll({ resetDeck: true });
   }
 
   init();
