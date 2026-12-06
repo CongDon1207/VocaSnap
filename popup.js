@@ -19,6 +19,7 @@
   let fcDeck = [];
   let currentHostname = '';
   let lastQuickResult = null;
+  let quickRequestId = 0;
 
   const masterToggle = document.getElementById('masterToggle');
   const vocabCountBadge = document.getElementById('vocabCountBadge');
@@ -71,28 +72,65 @@
     });
   }
 
-  function speak(text, audioUrl) {
-    const speakFallback = () => {
-      if (!('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'en-US';
-      utter.rate = 0.95;
-      window.speechSynthesis.speak(utter);
-    };
-
-    if (audioUrl) {
-      try {
-        const audio = new Audio(audioUrl);
-        audio.play().catch(speakFallback);
-        audio.addEventListener('error', speakFallback, { once: true });
-        return;
-      } catch {
-        speakFallback();
-        return;
-      }
+  function playAccent(text, accent, audioUrl, buttonEl) {
+    if (window.VocaSnapSpeech) {
+      window.VocaSnapSpeech.speak({
+        text,
+        accent,
+        audioUrl,
+        sendMessage,
+        buttonEl
+      });
     }
-    speakFallback();
+  }
+
+  function posClassOf(posEn, posVi) {
+    return window.VocaSnapSpeech ? window.VocaSnapSpeech.getPosClass(posEn, posVi) : 'pos-other';
+  }
+
+  function buildSpeakPillHtml(accent, ipaText = '', compact = false) {
+    const label = accent === 'uk' ? 'UK' : 'US';
+    const title = accent === 'uk' ? 'Phát âm giọng Anh - Anh (UK)' : 'Phát âm giọng Anh - Mỹ (US)';
+    return `<button type="button" class="speak-pill ${accent}${compact ? ' compact' : ''}" data-accent="${accent}" title="${title}"><span>🔊 ${label}</span>${
+      ipaText ? `<span class="speak-ipa">${escapeHtml(ipaText)}</span>` : ''
+    }</button>`;
+  }
+
+  function buildPronRowHtml(info, { compact = false, loading = false } = {}) {
+    const ipa = window.VocaSnapSpeech
+      ? window.VocaSnapSpeech.resolveIpaDisplay(info || {})
+      : { uk: '', us: '', shared: info?.phonetic || '' };
+    const hasIpa = Boolean(ipa.uk || ipa.us || ipa.shared);
+    return `
+      <div class="pron-row">
+        ${buildSpeakPillHtml('uk', ipa.uk, compact)}
+        ${buildSpeakPillHtml('us', ipa.us, compact)}
+        ${ipa.shared ? `<span class="ipa-chip">${escapeHtml(ipa.shared)}</span>` : ''}
+        ${!hasIpa && loading ? '<span class="ipa-loading">Đang tải IPA…</span>' : ''}
+      </div>
+    `;
+  }
+
+  function bindSpeakButtons(root, text, audioUk = '', audioUs = '', stopProp = false) {
+    root.querySelectorAll('.speak-pill[data-accent]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        if (stopProp) e.stopPropagation();
+        const accent = btn.getAttribute('data-accent') === 'uk' ? 'uk' : 'us';
+        const url = accent === 'uk' ? audioUk : audioUs;
+        playAccent(text, accent, url || '', btn);
+      });
+    });
+  }
+
+  function buildExampleBoxHtml(example, exampleVi, word) {
+    if (!example) return '';
+    return `
+      <div class="example-box">
+        <div class="example-tag">Ví dụ</div>
+        <div class="example-en">${highlightWordHtml(example, word, 'ex-mark')}</div>
+        ${exampleVi ? `<div class="example-vi"><span class="ex-arrow">→</span>${escapeHtml(exampleVi)}</div>` : ''}
+      </div>
+    `;
   }
 
   function updateCountBadge() {
@@ -318,13 +356,13 @@
     if (lastQuickResult?.ok) renderQuickResult(lastQuickResult);
   }
 
-  function highlightWordHtml(sentence, word) {
+  function highlightWordHtml(sentence, word, markClass = 'ctx-mark') {
     const safeSentence = escapeHtml(sentence || '');
     const cleanWord = String(word || '').trim();
     if (!cleanWord) return safeSentence;
     const escapedWord = escapeHtml(cleanWord).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`(\\b${escapedWord}\\b)`, 'gi');
-    return safeSentence.replace(re, '<mark class="ctx-mark">$1</mark>');
+    return safeSentence.replace(re, `<mark class="${markClass}">$1</mark>`);
   }
 
   function getFilteredVocab() {
@@ -372,10 +410,13 @@
 
     vocabListContainer.innerHTML = items
       .map((item) => {
-        const phoneticHtml = item.phonetic ? `<span class="phonetic">${escapeHtml(item.phonetic)}</span>` : '';
-        const posHtml = item.partOfSpeech ? `<span class="pos-badge">${escapeHtml(item.partOfSpeech)}</span>` : '';
-        const enHtml = item.enDefinition ? `<div class="vocab-en">${escapeHtml(item.enDefinition)}</div>` : '';
-        const exHtml = item.example ? `<div class="vocab-ex">“${escapeHtml(item.example)}”</div>` : '';
+        const posHtml = item.partOfSpeech
+          ? `<span class="pos-badge ${posClassOf(item.partOfSpeech, item.partOfSpeech)}">${escapeHtml(item.partOfSpeech)}</span>`
+          : '';
+        const pronHtml = buildPronRowHtml(item, { compact: true });
+        const defText = item.viDefinition || item.enDefinition;
+        const defHtml = defText ? `<div class="vocab-en">${escapeHtml(defText)}</div>` : '';
+        const exHtml = buildExampleBoxHtml(item.example, item.exampleVi, item.word);
         const ctxHtml = item.contextSentence
           ? `
             <div class="vocab-context">
@@ -396,10 +437,10 @@
             <div class="vocab-card-top">
               <div class="vocab-word-wrap">
                 <div class="vocab-word">${escapeHtml(item.word)}</div>
-                ${phoneticHtml || posHtml ? `<div class="vocab-sub">${phoneticHtml}${posHtml}</div>` : ''}
+                ${posHtml ? `<div class="vocab-sub">${posHtml}</div>` : ''}
+                ${pronHtml}
               </div>
               <div class="vocab-card-actions">
-                <button type="button" class="icon-btn btn-speak" title="Phát âm">🔊</button>
                 <button type="button" class="icon-btn btn-master ${item.mastered ? 'mastered-on' : ''}" title="${item.mastered ? 'Đánh dấu chưa thuộc' : 'Đánh dấu đã thuộc'}">✓</button>
                 <button type="button" class="icon-btn delete btn-delete" title="Xóa từ này">🗑</button>
               </div>
@@ -409,7 +450,7 @@
               <button type="button" class="icon-btn btn-edit-vi" title="Sửa nghĩa tiếng Việt">✎</button>
             </div>
             ${ctxHtml}
-            ${enHtml}
+            ${defHtml}
             ${exHtml}
             <div class="vocab-note-row">
               <input
@@ -430,9 +471,7 @@
       const item = vocabList.find((v) => v.id === id);
       if (!item) return;
 
-      card.querySelector('.btn-speak').addEventListener('click', () => {
-        speak(item.word, item.audioUrl);
-      });
+      bindSpeakButtons(card, item.word, item.audioUk || item.audioUrl || '', item.audioUs || item.audioUrl || '');
 
       card.querySelector('.btn-master').addEventListener('click', async () => {
         const resp = await sendMessage({
@@ -560,15 +599,31 @@
   exportCsvBtn.addEventListener('click', () => {
     const items = getExportItems();
     if (items.length === 0) return;
-    const headers = ['Word', 'Phonetic', 'PartOfSpeech', 'Vietnamese', 'EnglishDefinition', 'Example', 'ContextSentence', 'Note', 'Folder', 'Mastered', 'SourceURL'];
+    const headers = [
+      'Word',
+      'Phonetic',
+      'PartOfSpeech',
+      'Vietnamese',
+      'VietnameseDefinition',
+      'EnglishDefinition',
+      'Example',
+      'ExampleTranslation',
+      'ContextSentence',
+      'Note',
+      'Folder',
+      'Mastered',
+      'SourceURL'
+    ];
     const rows = items.map((v) =>
       [
         csvEscape(v.word),
         csvEscape(v.phonetic),
         csvEscape(v.partOfSpeech),
         csvEscape(v.viMeaning),
+        csvEscape(v.viDefinition || ''),
         csvEscape(v.enDefinition),
         csvEscape(v.example),
+        csvEscape(v.exampleVi || ''),
         csvEscape(v.contextSentence),
         csvEscape(v.note),
         csvEscape(folderName(folderIdOf(v))),
@@ -628,16 +683,149 @@
       word: res.query,
       isWord: res.mode === 'word',
       phonetic: res.dictionary?.phonetic || '',
+      phoneticUk: res.dictionary?.phoneticUk || '',
+      phoneticUs: res.dictionary?.phoneticUs || '',
       partOfSpeech: firstMeaning?.partOfSpeechVi || res.viDict?.[0]?.pos || '',
       viMeaning: res.translation || '',
       viExtra,
       enDefinition: firstDef?.definition || '',
+      viDefinition: firstDef?.definitionVi || '',
       example: firstDef?.example || '',
+      exampleVi: firstDef?.exampleVi || '',
       audioUrl: res.dictionary?.audioUrl || '',
+      audioUk: res.dictionary?.audioUk || '',
+      audioUs: res.dictionary?.audioUs || '',
       sourceUrl: '',
       sourceTitle: 'Tra nhanh trong tiện ích',
       folderId: res.targetFolderId || ''
     };
+  }
+
+  function renderQuickDefHtml(d, idx, targetWord) {
+    return `
+      <div class="def-item">
+        <span class="def-num">${idx + 1}</span>
+        <div class="def-body">
+          <div class="def-text">${escapeHtml(d.definitionVi || d.definition)}</div>
+          ${buildExampleBoxHtml(d.example, d.exampleVi, targetWord)}
+        </div>
+      </div>
+    `;
+  }
+
+  function buildQuickViDictHtml(viDict) {
+    if (!Array.isArray(viDict) || !viDict.length) return '';
+    return `
+      <div class="result-section-card">
+        <div class="result-section-heading teal">Nghĩa theo loại từ</div>
+        ${viDict
+          .map(
+            (g) => `
+              <div class="vidict-row">
+                <span class="pos-badge ${posClassOf(g.posEn, g.pos)}">${escapeHtml(g.pos || g.posEn)}</span>
+                <span class="vidict-terms">${escapeHtml(g.terms.join(', '))}</span>
+              </div>
+            `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  function buildQuickDictHtml(res) {
+    if (res.dictPending) {
+      return `
+        <div class="result-section-card">
+          <div class="result-section-heading violet">Giải nghĩa &amp; Ví dụ</div>
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line short"></div>
+        </div>
+      `;
+    }
+    const dict = res.dictionary;
+    if (!dict?.meanings?.length) return '';
+    return `
+      <div class="result-section-card">
+        <div class="result-section-heading violet">
+          <span>Giải nghĩa &amp; Ví dụ</span>
+          ${dict.lemma ? `<span class="lemma-tag">từ gốc: ${escapeHtml(dict.lemma)}</span>` : ''}
+        </div>
+        ${dict.meanings
+          .map((m, mIdx) => {
+            const initialDefs = m.definitions.slice(0, 2);
+            const extraCount = Math.max(0, m.definitions.length - 2);
+            const synHtml = m.synonyms?.length
+              ? `
+                <div class="syn-list">
+                  <span class="syn-label">Đồng nghĩa:</span>
+                  ${m.synonyms.map((syn) => `<button type="button" class="syn-chip" data-syn="${escapeHtml(syn)}">${escapeHtml(syn)}</button>`).join('')}
+                </div>
+              `
+              : '';
+
+            return `
+              <div class="meaning-block" data-meaning-idx="${mIdx}">
+                <span class="pos-badge ${posClassOf(m.partOfSpeech, m.partOfSpeechVi)}">${escapeHtml(m.partOfSpeechVi || m.partOfSpeech)}</span>
+                <div class="def-list">
+                  ${initialDefs.map((d, dIdx) => renderQuickDefHtml(d, dIdx, res.query)).join('')}
+                </div>
+                ${extraCount > 0 ? `<button type="button" class="more-btn quick-more-defs" data-meaning-idx="${mIdx}">Xem thêm ${extraCount} nghĩa</button>` : ''}
+                ${synHtml}
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  function bindQuickDictEvents(root, res) {
+    const dict = res.dictionary;
+    root.querySelectorAll('.syn-chip[data-syn]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        quickInput.value = chip.getAttribute('data-syn') || '';
+        runQuickLookup();
+      });
+    });
+
+    root.querySelectorAll('.quick-more-defs').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mIdx = Number(btn.getAttribute('data-meaning-idx'));
+        const m = dict?.meanings?.[mIdx];
+        if (!m) return;
+        const extraDefs = m.definitions.slice(2);
+        const needTranslate = extraDefs.filter((d) => !d.viLoaded);
+        if (needTranslate.length > 0) {
+          btn.disabled = true;
+          btn.textContent = 'Đang tải...';
+          const lines = [];
+          const slots = [];
+          for (const d of needTranslate) {
+            const defIdx = lines.length;
+            lines.push(d.definition || '');
+            const exIdx = d.example ? lines.length : -1;
+            if (d.example) lines.push(d.example);
+            slots.push({ d, defIdx, exIdx });
+          }
+          const resp = await sendMessage({ type: 'TRANSLATE_BATCH', texts: lines });
+          if (resp?.ok && Array.isArray(resp.translations)) {
+            for (const { d, defIdx, exIdx } of slots) {
+              if (resp.translations[defIdx]) d.definitionVi = resp.translations[defIdx];
+              if (exIdx >= 0 && resp.translations[exIdx]) d.exampleVi = resp.translations[exIdx];
+              d.viLoaded = true;
+            }
+          }
+        }
+        const defListEl = btn.closest('.meaning-block')?.querySelector('.def-list');
+        if (defListEl) {
+          defListEl.insertAdjacentHTML(
+            'beforeend',
+            extraDefs.map((d, i) => renderQuickDefHtml(d, 2 + i, res.query)).join('')
+          );
+        }
+        btn.remove();
+      });
+    });
   }
 
   function renderQuickResult(res) {
@@ -660,51 +848,18 @@
 
     const isWord = res.mode === 'word';
     const dict = res.dictionary;
-    const viDictHtml = Array.isArray(res.viDict) && res.viDict.length
-      ? `
-        <div class="result-section">
-          <div class="result-section-title">Nghĩa chi tiết</div>
-          ${res.viDict
-            .map((g) => `<div><strong>${escapeHtml(g.pos || g.posEn)}:</strong> ${escapeHtml(g.terms.join(', '))}</div>`)
-            .join('')}
-        </div>
-      `
-      : '';
-
-    const dictHtml = dict?.meanings?.length
-      ? `
-        <div class="result-section">
-          <div class="result-section-title">Định nghĩa tiếng Anh ${dict.lemma ? `<span style="text-transform:none;color:var(--primary);">(từ gốc: ${escapeHtml(dict.lemma)})</span>` : ''}</div>
-          ${dict.meanings
-            .map(
-              (m) => `
-                <div style="margin-bottom:6px;">
-                  <span class="pos-badge">${escapeHtml(m.partOfSpeechVi || m.partOfSpeech)}</span>
-                  ${m.definitions
-                    .map(
-                      (d) => `
-                        <div style="margin-top:3px;">• ${escapeHtml(d.definition)}</div>
-                        ${d.example ? `<div class="vocab-ex">“${escapeHtml(d.example)}”</div>` : ''}
-                      `
-                    )
-                    .join('')}
-                </div>
-              `
-            )
-            .join('')}
-        </div>
-      `
-      : '';
+    const viDictHtml = buildQuickViDictHtml(res.viDict);
+    const dictHtml = buildQuickDictHtml(res);
 
     quickResultContainer.innerHTML = `
       <div class="result-card">
         <div class="result-header">
-          <div>
-            <div class="vocab-word">${escapeHtml(isWord ? (dict?.word || res.query) : 'Bản dịch tiếng Việt')}</div>
-            ${dict?.phonetic ? `<div class="phonetic">${escapeHtml(dict.phonetic)}</div>` : ''}
+          <div style="min-width:0;flex:1;">
+            <div id="quickWordTitle" class="vocab-word" style="font-size:18px;">${escapeHtml(isWord ? (dict?.word || res.query) : 'Bản dịch tiếng Việt')}</div>
+            <div id="quickPronSlot">${isWord ? buildPronRowHtml(dict || {}, { compact: false, loading: Boolean(res.dictPending) }) : ''}</div>
           </div>
           <div class="vocab-card-actions">
-            <button type="button" id="quickSpeakBtn" class="icon-btn" title="Phát âm">🔊</button>
+            ${!isWord ? `${buildSpeakPillHtml('uk', '', true)}${buildSpeakPillHtml('us', '', true)}` : ''}
             <button type="button" id="quickSaveBtn" class="mini-btn save-btn-inline ${res.saved ? 'saved' : ''}">
               ${res.saved ? '★ Đã lưu' : (isWord ? '☆ Lưu từ' : '☆ Lưu câu')}
             </button>
@@ -720,15 +875,17 @@
             `
             : ''
         }
-        <div class="result-primary">${escapeHtml(res.translation || '')}</div>
-        ${viDictHtml}
-        ${dictHtml}
+        <div class="result-primary">
+          <div class="result-primary-label">${isWord ? 'Nghĩa chính' : 'Bản dịch tiếng Việt'}</div>
+          <div id="quickPrimaryText">${escapeHtml(res.translation || '')}</div>
+        </div>
+        <div id="quickViDictSlot">${viDictHtml}</div>
+        <div id="quickDictSlot">${dictHtml}</div>
       </div>
     `;
 
-    document.getElementById('quickSpeakBtn').addEventListener('click', () => {
-      speak(res.query, dict?.audioUrl || '');
-    });
+    bindSpeakButtons(quickResultContainer, res.query, dict?.audioUk || '', dict?.audioUs || '');
+    bindQuickDictEvents(quickResultContainer, res);
 
     const saveBtn = document.getElementById('quickSaveBtn');
     const quickFolderSelect = document.getElementById('quickFolderSelect');
@@ -794,14 +951,57 @@
   async function runQuickLookup() {
     const text = quickInput.value.trim();
     if (!text) return;
+    const reqId = ++quickRequestId;
     quickLookupBtn.disabled = true;
     quickLookupBtn.textContent = 'Đang dịch...';
     quickResultContainer.innerHTML = `<div class="result-card">Đang tra cứu &amp; dịch...</div>`;
 
-    const resp = await sendMessage({ type: 'LOOKUP', text });
+    const resp = await sendMessage({ type: 'LOOKUP_FAST', text });
+    if (reqId !== quickRequestId) return;
+
     quickLookupBtn.disabled = false;
     quickLookupBtn.textContent = 'Tra / Dịch';
     renderQuickResult(resp);
+
+    if (resp.ok && resp.mode === 'word' && resp.dictPending) {
+      const dictResp = await sendMessage({
+        type: 'LOOKUP_DICT',
+        word: resp.query,
+        needLemmaViDict: !resp.viDict?.length
+      });
+      if (reqId !== quickRequestId || lastQuickResult !== resp) return;
+
+      resp.dictPending = false;
+      resp.dictionary = dictResp?.ok ? dictResp.dictionary || null : null;
+
+      const wordTitleEl = document.getElementById('quickWordTitle');
+      if (wordTitleEl && resp.dictionary?.word) {
+        wordTitleEl.textContent = resp.dictionary.word;
+      }
+
+      const pronSlot = document.getElementById('quickPronSlot');
+      if (pronSlot) {
+        pronSlot.innerHTML = buildPronRowHtml(resp.dictionary || {}, { compact: false, loading: false });
+        bindSpeakButtons(pronSlot, resp.query, resp.dictionary?.audioUk || '', resp.dictionary?.audioUs || '');
+      }
+
+      if ((!resp.viDict || !resp.viDict.length) && dictResp?.lemmaViDict?.length) {
+        resp.viDict = dictResp.lemmaViDict;
+        const viSlot = document.getElementById('quickViDictSlot');
+        if (viSlot) viSlot.innerHTML = buildQuickViDictHtml(resp.viDict);
+        if (!resp.translation && dictResp.lemmaTranslation) {
+          resp.translation = dictResp.lemmaTranslation;
+          const primaryEl = document.getElementById('quickPrimaryText');
+          if (primaryEl) primaryEl.textContent = resp.translation;
+        }
+      }
+
+      const dictSlot = document.getElementById('quickDictSlot');
+      if (dictSlot) {
+        dictSlot.innerHTML = buildQuickDictHtml(resp);
+        bindQuickDictEvents(dictSlot, resp);
+      }
+    }
   }
 
   quickLookupBtn.addEventListener('click', runQuickLookup);
@@ -852,16 +1052,14 @@
     const card = fcDeck[fcIndex];
     fcCounter.textContent = `${fcIndex + 1} / ${fcDeck.length}`;
 
+    const backDefText = card.viDefinition || card.enDefinition;
     flashcardStage.innerHTML = `
       <div class="flashcard" id="fcCard">
         ${
           !fcFlipped
             ? `
               <div class="fc-word">${escapeHtml(card.word)}</div>
-              ${card.phonetic ? `<div class="fc-phonetic">${escapeHtml(card.phonetic)}</div>` : ''}
-              <div style="margin-top:10px;">
-                <button type="button" id="fcSpeakBtn" class="mini-btn">🔊 Phát âm</button>
-              </div>
+              ${buildPronRowHtml(card, { compact: false })}
               <div class="fc-tap-hint">Bấm vào thẻ để xem nghĩa tiếng Việt</div>
             `
             : `
@@ -876,8 +1074,8 @@
                   `
                   : ''
               }
-              ${card.enDefinition ? `<div class="fc-back-en">${escapeHtml(card.enDefinition)}</div>` : ''}
-              ${card.example ? `<div class="fc-back-ex">“${escapeHtml(card.example)}”</div>` : ''}
+              ${backDefText ? `<div class="fc-back-en">${escapeHtml(backDefText)}</div>` : ''}
+              ${buildExampleBoxHtml(card.example, card.exampleVi, card.word)}
               <div class="fc-tap-hint">Bấm để lật lại mặt trước</div>
             `
         }
@@ -890,18 +1088,12 @@
 
     const fcCardEl = document.getElementById('fcCard');
     fcCardEl.addEventListener('click', (e) => {
-      if (e.target && e.target.id === 'fcSpeakBtn') return;
+      if (e.target && e.target.closest('.speak-pill')) return;
       fcFlipped = !fcFlipped;
       renderFlashcards();
     });
 
-    const fcSpeakBtn = document.getElementById('fcSpeakBtn');
-    if (fcSpeakBtn) {
-      fcSpeakBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        speak(card.word, card.audioUrl);
-      });
-    }
+    bindSpeakButtons(fcCardEl, card.word, card.audioUk || card.audioUrl || '', card.audioUs || card.audioUrl || '', true);
 
     document.getElementById('fcAgainBtn').addEventListener('click', async () => {
       if (card.mastered) {

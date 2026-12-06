@@ -21,551 +21,6 @@
   let lastMousePos = { x: window.innerWidth / 2, y: 120 };
   let mouseUpTimer = null;
 
-  const STYLES = `
-    :host {
-      all: initial;
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 0;
-      height: 0;
-      z-index: 2147483647;
-      pointer-events: none;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    }
-    *, *::before, *::after {
-      box-sizing: border-box;
-    }
-    .vocasnap-layer {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100vw;
-      height: 100vh;
-      pointer-events: none;
-    }
-    .vocasnap-trigger {
-      position: fixed;
-      pointer-events: auto;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 32px;
-      padding: 0 11px;
-      border-radius: 999px;
-      border: 1px solid #4338ca;
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
-      color: #ffffff;
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
-      box-shadow: 0 8px 20px rgba(79, 70, 229, 0.35), 0 2px 6px rgba(15, 23, 42, 0.16);
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
-      user-select: none;
-      font-family: inherit;
-    }
-    .vocasnap-trigger:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 10px 24px rgba(79, 70, 229, 0.42), 0 3px 8px rgba(15, 23, 42, 0.2);
-    }
-    .vocasnap-trigger-badge {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 18px;
-      height: 18px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.22);
-      font-size: 11px;
-      font-weight: 700;
-    }
-    .vocasnap-card {
-      position: fixed;
-      pointer-events: auto;
-      width: 380px;
-      max-width: calc(100vw - 24px);
-      max-height: 440px;
-      display: flex;
-      flex-direction: column;
-      background: #ffffff;
-      color: #0f172a;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
-      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
-      overflow: hidden;
-      font-size: 13.5px;
-      line-height: 1.5;
-      animation: vocasnapFadeIn 0.14s ease-out;
-    }
-    @keyframes vocasnapFadeIn {
-      from { opacity: 0; transform: translateY(4px) scale(0.985); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
-    }
-    .vocasnap-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 12px 14px 10px;
-      background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
-      border-bottom: 1px solid #e2e8f0;
-      flex-shrink: 0;
-    }
-    .vocasnap-title-wrap {
-      min-width: 0;
-      flex: 1;
-    }
-    .vocasnap-word-row {
-      display: flex;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .vocasnap-word {
-      margin: 0;
-      font-size: 17px;
-      font-weight: 700;
-      color: #0f172a;
-      word-break: break-word;
-    }
-    .vocasnap-phonetic {
-      font-size: 12.5px;
-      color: #64748b;
-      font-family: "Segoe UI", Arial, sans-serif;
-    }
-    .vocasnap-mode-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 2px 9px;
-      border-radius: 999px;
-      background: #eef2ff;
-      color: #4f46e5;
-      font-size: 11.5px;
-      font-weight: 600;
-    }
-    .vocasnap-actions {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      flex-shrink: 0;
-    }
-    .vocasnap-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      height: 28px;
-      padding: 0 9px;
-      border-radius: 8px;
-      border: 1px solid #e2e8f0;
-      background: #ffffff;
-      color: #334155;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.12s, border-color 0.12s, color 0.12s;
-      font-family: inherit;
-    }
-    .vocasnap-btn:hover {
-      background: #f1f5f9;
-      border-color: #cbd5e1;
-      color: #0f172a;
-    }
-    .vocasnap-btn-icon {
-      width: 28px;
-      padding: 0;
-      font-size: 14px;
-    }
-    .vocasnap-btn-save.saved {
-      background: #fef3c7;
-      border-color: #f59e0b;
-      color: #b45309;
-    }
-    .vocasnap-btn-save:not(.saved):hover {
-      background: #eef2ff;
-      border-color: #c7d2fe;
-      color: #4f46e5;
-    }
-    .vocasnap-btn-close {
-      width: 26px;
-      height: 26px;
-      padding: 0;
-      border: none;
-      background: transparent;
-      color: #64748b;
-      font-size: 17px;
-      line-height: 1;
-      border-radius: 6px;
-      cursor: pointer;
-    }
-    .vocasnap-btn-close:hover {
-      background: #f1f5f9;
-      color: #0f172a;
-    }
-    .vocasnap-body {
-      padding: 12px 14px 14px;
-      overflow-y: auto;
-      flex: 1;
-    }
-    .vocasnap-body::-webkit-scrollbar {
-      width: 6px;
-    }
-    .vocasnap-body::-webkit-scrollbar-thumb {
-      background: #cbd5e1;
-      border-radius: 999px;
-    }
-    .vocasnap-primary-box {
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: #eef2ff;
-      border: 1px solid #e0e7ff;
-      margin-bottom: 12px;
-    }
-    .vocasnap-primary-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: #4f46e5;
-      margin-bottom: 3px;
-    }
-    .vocasnap-primary-text {
-      font-size: 15px;
-      font-weight: 600;
-      color: #1e1b4b;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .vocasnap-sentence-text {
-      font-size: 14px;
-      font-weight: 500;
-      color: #1e1b4b;
-      line-height: 1.58;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .vocasnap-section {
-      margin-top: 11px;
-    }
-    .vocasnap-section-title {
-      font-size: 11.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      color: #64748b;
-      margin-bottom: 6px;
-    }
-    .vocasnap-vidict-row {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      margin-bottom: 6px;
-      font-size: 13px;
-    }
-    .vocasnap-pos-tag {
-      display: inline-block;
-      padding: 1px 7px;
-      border-radius: 6px;
-      background: #f1f5f9;
-      color: #475569;
-      font-size: 11px;
-      font-weight: 600;
-      flex-shrink: 0;
-      margin-top: 2px;
-    }
-    .vocasnap-vidict-terms {
-      color: #1e293b;
-      line-height: 1.45;
-    }
-    .vocasnap-meaning-block {
-      padding-top: 8px;
-      margin-top: 8px;
-      border-top: 1px dashed #e2e8f0;
-    }
-    .vocasnap-meaning-block:first-child {
-      border-top: none;
-      margin-top: 0;
-      padding-top: 0;
-    }
-    .vocasnap-def-list {
-      margin: 5px 0 0 16px;
-      padding: 0;
-      color: #334155;
-      font-size: 12.8px;
-    }
-    .vocasnap-def-list li {
-      margin-bottom: 5px;
-    }
-    .vocasnap-example {
-      margin-top: 2px;
-      font-style: italic;
-      color: #64748b;
-      font-size: 12.2px;
-    }
-    .vocasnap-synonyms {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 5px;
-      margin-top: 6px;
-    }
-    .vocasnap-syn-label {
-      font-size: 11.5px;
-      color: #64748b;
-      margin-right: 2px;
-    }
-    .vocasnap-syn-chip {
-      padding: 2px 8px;
-      border-radius: 999px;
-      border: 1px solid #e2e8f0;
-      background: #f8fafc;
-      color: #4f46e5;
-      font-size: 11.5px;
-      font-weight: 500;
-      cursor: pointer;
-      font-family: inherit;
-    }
-    .vocasnap-syn-chip:hover {
-      background: #eef2ff;
-      border-color: #c7d2fe;
-    }
-    .vocasnap-details {
-      margin-top: 10px;
-      border: 1px solid #e2e8f0;
-      border-radius: 9px;
-      background: #f8fafc;
-      padding: 7px 10px;
-    }
-    .vocasnap-details summary {
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      color: #475569;
-      user-select: none;
-    }
-    .vocasnap-original-text {
-      margin-top: 6px;
-      font-size: 12.5px;
-      color: #475569;
-      white-space: pre-wrap;
-      word-break: break-word;
-      max-height: 120px;
-      overflow-y: auto;
-    }
-    .vocasnap-loading {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 18px 16px;
-      color: #475569;
-      font-size: 13.5px;
-      font-weight: 500;
-    }
-    .vocasnap-spinner {
-      width: 18px;
-      height: 18px;
-      border: 2.5px solid #e2e8f0;
-      border-top-color: #4f46e5;
-      border-radius: 50%;
-      animation: vocasnapSpin 0.7s linear infinite;
-      flex-shrink: 0;
-    }
-    @keyframes vocasnapSpin {
-      to { transform: rotate(360deg); }
-    }
-    .vocasnap-error {
-      padding: 14px;
-      color: #b91c1c;
-      font-size: 13px;
-    }
-    .vocasnap-error-actions {
-      margin-top: 10px;
-    }
-    .vocasnap-footer-hint {
-      margin-top: 10px;
-      padding-top: 8px;
-      border-top: 1px solid #f1f5f9;
-      font-size: 11.5px;
-      color: #94a3b8;
-    }
-    .vocasnap-folder-row {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      padding: 6px 14px;
-      background: #fafbff;
-      border-bottom: 1px solid #eef2ff;
-      flex-shrink: 0;
-      font-size: 12px;
-    }
-    .vocasnap-folder-label {
-      color: #64748b;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .vocasnap-folder-select {
-      min-width: 0;
-      max-width: 220px;
-      height: 26px;
-      padding: 0 6px;
-      border-radius: 7px;
-      border: 1px solid #e2e8f0;
-      background: #ffffff;
-      color: #334155;
-      font-size: 12px;
-      font-family: inherit;
-      cursor: pointer;
-      outline: none;
-    }
-    .vocasnap-folder-select:focus {
-      border-color: #4f46e5;
-    }
-    .vocasnap-folder-status {
-      color: #059669;
-      font-size: 11.5px;
-      font-weight: 600;
-      opacity: 0;
-      transition: opacity 0.2s;
-    }
-    .vocasnap-folder-status.show {
-      opacity: 1;
-    }
-    .vocasnap-primary-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 3px;
-    }
-    .vocasnap-primary-head .vocasnap-primary-label {
-      margin-bottom: 0;
-    }
-    .vocasnap-link-btn {
-      border: none;
-      background: transparent;
-      color: #4f46e5;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      padding: 1px 4px;
-      border-radius: 5px;
-      font-family: inherit;
-    }
-    .vocasnap-link-btn:hover {
-      background: rgba(79, 70, 229, 0.1);
-    }
-    .vocasnap-edit-row {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      margin-top: 4px;
-    }
-    .vocasnap-edit-input {
-      flex: 1;
-      min-width: 0;
-      height: 28px;
-      padding: 0 8px;
-      border-radius: 7px;
-      border: 1px solid #a5b4fc;
-      background: #ffffff;
-      color: #0f172a;
-      font-size: 13px;
-      font-family: inherit;
-      outline: none;
-    }
-    .vocasnap-edit-input:focus {
-      border-color: #4f46e5;
-    }
-    .vocasnap-context-box {
-      padding: 9px 11px;
-      border-radius: 10px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      margin-bottom: 11px;
-    }
-    .vocasnap-context-orig {
-      font-size: 12.2px;
-      color: #475569;
-      line-height: 1.48;
-      word-break: break-word;
-    }
-    .vocasnap-ctx-mark {
-      background: #fef08a;
-      color: #1e1b4b;
-      padding: 0 2px;
-      border-radius: 3px;
-      font-weight: 600;
-    }
-    .vocasnap-context-vi {
-      margin-top: 5px;
-      padding-top: 5px;
-      border-top: 1px dashed #cbd5e1;
-      font-size: 13px;
-      font-weight: 600;
-      color: #0f172a;
-      line-height: 1.48;
-      word-break: break-word;
-    }
-    .vocasnap-context-muted {
-      color: #64748b;
-      font-weight: 400;
-      font-style: italic;
-      font-size: 12px;
-    }
-    .vocasnap-more-btn {
-      margin-top: 5px;
-      border: 1px solid #e2e8f0;
-      background: #f8fafc;
-      color: #4f46e5;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      cursor: pointer;
-      font-family: inherit;
-    }
-    .vocasnap-more-btn:hover {
-      background: #eef2ff;
-      border-color: #c7d2fe;
-    }
-    .vocasnap-def-row {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 6px;
-    }
-    .vocasnap-def-trans-btn {
-      flex-shrink: 0;
-      border: 1px solid #e2e8f0;
-      background: #ffffff;
-      color: #4f46e5;
-      font-size: 10.5px;
-      font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 5px;
-      cursor: pointer;
-      font-family: inherit;
-    }
-    .vocasnap-def-trans-btn:hover:not(:disabled) {
-      background: #eef2ff;
-      border-color: #c7d2fe;
-    }
-    .vocasnap-def-vi {
-      margin-top: 3px;
-      font-size: 12px;
-      color: #4f46e5;
-      font-weight: 500;
-    }
-    .vocasnap-lemma-tag {
-      font-size: 11px;
-      font-weight: 500;
-      text-transform: none;
-      color: #4f46e5;
-      margin-left: 4px;
-    }
-  `;
-
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
     if (attrs && typeof attrs === 'object') {
@@ -610,7 +65,7 @@
       shadow = host.attachShadow({ mode: 'open' });
 
       const styleEl = document.createElement('style');
-      styleEl.textContent = STYLES;
+      styleEl.textContent = window.__VOCASNAP_STYLES__ || '';
       shadow.appendChild(styleEl);
 
       container = document.createElement('div');
@@ -691,36 +146,53 @@
     });
   }
 
-  function speak(text, audioUrl) {
-    const speakFallback = () => {
-      try {
-        if (!('speechSynthesis' in window)) return;
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = 'en-US';
-        utter.rate = 0.95;
-        window.speechSynthesis.speak(utter);
-      } catch {
-        // Ignore speech synthesis failures
-      }
-    };
-
-    if (audioUrl) {
-      try {
-        const audio = new Audio(audioUrl);
-        const playPromise = audio.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(speakFallback);
-        }
-        audio.addEventListener('error', speakFallback, { once: true });
-        return;
-      } catch {
-        speakFallback();
-        return;
-      }
+  function playAccent(text, accent, audioUrl, buttonEl) {
+    if (window.VocaSnapSpeech) {
+      window.VocaSnapSpeech.speak({
+        text,
+        accent,
+        audioUrl,
+        sendMessage: sendRuntimeMessage,
+        buttonEl
+      });
     }
+  }
 
-    speakFallback();
+  function buildSpeakPill(accent, text, audioUrl, ipaText = '', compact = false) {
+    const label = accent === 'uk' ? 'UK' : 'US';
+    const btn = el(
+      'button',
+      {
+        type: 'button',
+        className: `vocasnap-speak-pill ${accent}${compact ? ' compact' : ''}`,
+        title: `Phát âm giọng ${accent === 'uk' ? 'Anh - Anh (UK)' : 'Anh - Mỹ (US)'}`,
+        on: {
+          click: () => playAccent(text, accent, audioUrl, btn)
+        }
+      },
+      el('span', { text: `🔊 ${label}` }),
+      ipaText ? el('span', { className: 'vocasnap-speak-ipa', text: ipaText }) : null
+    );
+    return btn;
+  }
+
+  function buildPronunciationRow(query, dict, isPending = false) {
+    const ipa = window.VocaSnapSpeech
+      ? window.VocaSnapSpeech.resolveIpaDisplay(dict || {})
+      : { uk: '', us: '', shared: dict?.phonetic || '' };
+
+    const ukBtn = buildSpeakPill('uk', query, dict?.audioUk || '', ipa.uk, false);
+    const usBtn = buildSpeakPill('us', query, dict?.audioUs || '', ipa.us, false);
+    const hasIpa = Boolean(ipa.uk || ipa.us || ipa.shared);
+
+    return el(
+      'div',
+      { className: 'vocasnap-pron-row' },
+      ukBtn,
+      usBtn,
+      ipa.shared ? el('span', { className: 'vocasnap-ipa-chip', text: ipa.shared }) : null,
+      !hasIpa && isPending ? el('span', { className: 'vocasnap-ipa-loading', text: 'Đang tải IPA…' }) : null
+    );
   }
 
   function positionElement(el, anchorRect) {
@@ -849,7 +321,7 @@
     }
   }
 
-  function renderHighlightedText(sentence, word) {
+  function renderHighlightedText(sentence, word, markClass = 'vocasnap-ctx-mark') {
     const cleanWord = stripEdgePunctuation(word);
     if (!cleanWord) return [sentence];
     const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -857,7 +329,7 @@
     const parts = sentence.split(re);
     if (parts.length === 1) return [sentence];
     return parts.map((part, idx) =>
-      idx % 2 === 1 ? el('mark', { className: 'vocasnap-ctx-mark', text: part }) : part
+      idx % 2 === 1 ? el('mark', { className: markClass, text: part }) : part
     );
   }
 
@@ -899,19 +371,23 @@
         { className: 'vocasnap-header' },
         el(
           'div',
-          { className: 'vocasnap-title-wrap' },
-          el('span', {
-            className: 'vocasnap-mode-badge',
-            text: isWord ? 'Từ điển Anh - Việt' : 'Dịch câu / đoạn văn'
+          { className: 'vocasnap-header-top' },
+          el(
+            'div',
+            { className: 'vocasnap-title-wrap' },
+            el('span', {
+              className: 'vocasnap-mode-badge',
+              text: isWord ? 'Từ điển Anh - Việt' : 'Dịch câu / đoạn văn'
+            })
+          ),
+          el('button', {
+            type: 'button',
+            className: 'vocasnap-btn-close',
+            title: 'Đóng (Esc)',
+            text: '×',
+            on: { click: clearOverlay }
           })
-        ),
-        el('button', {
-          type: 'button',
-          className: 'vocasnap-btn-close',
-          title: 'Đóng (Esc)',
-          text: '×',
-          on: { click: clearOverlay }
-        })
+        )
       ),
       el(
         'div',
@@ -937,12 +413,18 @@
       word: result.query,
       isWord: result.mode === 'word',
       phonetic: dict?.phonetic || '',
+      phoneticUk: dict?.phoneticUk || '',
+      phoneticUs: dict?.phoneticUs || '',
       partOfSpeech: firstMeaning?.partOfSpeechVi || result.viDict?.[0]?.pos || '',
       viMeaning: (result.customViMeaning ?? result.translation ?? '').trim(),
       viExtra,
       enDefinition: firstDef?.definition || '',
+      viDefinition: firstDef?.definitionVi || '',
       example: firstDef?.example || '',
+      exampleVi: firstDef?.exampleVi || '',
       audioUrl: dict?.audioUrl || '',
+      audioUk: dict?.audioUk || '',
+      audioUs: dict?.audioUs || '',
       sourceUrl: window.location.href,
       sourceTitle: document.title || '',
       contextSentence: result.contextSentence || '',
@@ -1044,16 +526,20 @@
           { className: 'vocasnap-header' },
           el(
             'div',
-            { className: 'vocasnap-title-wrap' },
-            el('span', { className: 'vocasnap-mode-badge', text: 'Thông báo' })
-          ),
-          el('button', {
-            type: 'button',
-            className: 'vocasnap-btn-close',
-            title: 'Đóng (Esc)',
-            text: '×',
-            on: { click: clearOverlay }
-          })
+            { className: 'vocasnap-header-top' },
+            el(
+              'div',
+              { className: 'vocasnap-title-wrap' },
+              el('span', { className: 'vocasnap-mode-badge', text: 'Thông báo' })
+            ),
+            el('button', {
+              type: 'button',
+              className: 'vocasnap-btn-close',
+              title: 'Đóng (Esc)',
+              text: '×',
+              on: { click: clearOverlay }
+            })
+          )
         ),
         el(
           'div',
@@ -1125,16 +611,6 @@
           }
           saveBtn.disabled = false;
         }
-      }
-    });
-
-    const speakBtn = el('button', {
-      type: 'button',
-      className: 'vocasnap-btn vocasnap-btn-icon vocasnap-speak-btn',
-      title: isWord ? 'Phát âm' : 'Đọc tiếng Anh',
-      text: '🔊',
-      on: {
-        click: () => speak(result.query, dict?.audioUrl || '')
       }
     });
 
@@ -1274,19 +750,22 @@
         contextSection = el(
           'div',
           { className: 'vocasnap-context-box' },
-          el('div', { className: 'vocasnap-primary-label', text: 'Trong câu này' }),
+          el('div', { className: 'vocasnap-context-label', text: 'Trong câu ngữ cảnh' }),
           el('div', { className: 'vocasnap-context-orig' }, ...renderHighlightedText(result.contextSentence, result.query)),
           ctxViEl
         );
       }
 
-      const viDictSection =
-        Array.isArray(result.viDict) && result.viDict.length > 0
+      const posClassOf = (posEn, posVi) =>
+        window.VocaSnapSpeech ? window.VocaSnapSpeech.getPosClass(posEn, posVi) : 'pos-other';
+
+      const buildViDictSection = (viDict) =>
+        Array.isArray(viDict) && viDict.length > 0
           ? el(
               'div',
-              { className: 'vocasnap-section' },
-              el('div', { className: 'vocasnap-section-title', text: 'Nghĩa chi tiết (Anh - Việt)' }),
-              ...result.viDict.map((g) => {
+              { className: 'vocasnap-section-card' },
+              el('div', { className: 'vocasnap-section-title teal', text: 'Nghĩa theo loại từ' }),
+              ...viDict.map((g) => {
                 const termsEl = el('span', {
                   className: 'vocasnap-vidict-terms',
                   text: g.terms.slice(0, 6).join(', ')
@@ -1309,105 +788,152 @@
                 return el(
                   'div',
                   { className: 'vocasnap-vidict-row' },
-                  el('span', { className: 'vocasnap-pos-tag', text: g.pos || g.posEn }),
+                  el('span', {
+                    className: `vocasnap-pos-tag ${posClassOf(g.posEn, g.pos)}`,
+                    text: g.pos || g.posEn
+                  }),
                   el('div', null, termsEl, moreBtn ? el('div', null, moreBtn) : null)
                 );
               })
             )
           : null;
 
-      const buildDefItem = (d) => {
-        const defViHolder = el('div');
-        const transBtn = el('button', {
-          type: 'button',
-          className: 'vocasnap-def-trans-btn',
-          text: 'Dịch',
-          on: {
-            click: async () => {
-              transBtn.disabled = true;
-              transBtn.textContent = '...';
-              const resp = await sendRuntimeMessage({ type: 'TRANSLATE_TEXT', text: d.definition });
-              if (resp?.ok && resp.translation) {
-                defViHolder.className = 'vocasnap-def-vi';
-                defViHolder.textContent = `→ ${resp.translation}`;
-                transBtn.remove();
-              } else {
-                transBtn.disabled = false;
-                transBtn.textContent = 'Thử lại';
-              }
-            }
-          }
-        });
+      const buildDefItem = (d, index) => {
+        const exampleBox = d.example
+          ? el(
+              'div',
+              { className: 'vocasnap-example-box' },
+              el('div', { className: 'vocasnap-example-tag', text: 'Ví dụ' }),
+              el(
+                'div',
+                { className: 'vocasnap-example-en' },
+                ...renderHighlightedText(d.example, result.query, 'vocasnap-ex-mark')
+              ),
+              d.exampleVi
+                ? el(
+                    'div',
+                    { className: 'vocasnap-example-vi' },
+                    el('span', { className: 'vocasnap-ex-arrow', text: '→' }),
+                    el('span', { text: d.exampleVi })
+                  )
+                : null
+            )
+          : null;
 
         return el(
-          'li',
-          null,
-          el('div', { className: 'vocasnap-def-row' }, el('span', { text: d.definition }), transBtn),
-          defViHolder,
-          d.example ? el('div', { className: 'vocasnap-example', text: `“${d.example}”` }) : null
+          'div',
+          { className: 'vocasnap-def-item' },
+          el('span', { className: 'vocasnap-def-num', text: String(index + 1) }),
+          el(
+            'div',
+            { className: 'vocasnap-def-body' },
+            el('div', { className: 'vocasnap-def-text', text: d.definitionVi || d.definition }),
+            exampleBox
+          )
         );
       };
 
-      const dictSection = dict?.meanings?.length
-        ? el(
-            'div',
-            { className: 'vocasnap-section' },
-            el(
+      const buildDictSection = (dictObj) =>
+        dictObj?.meanings?.length
+          ? el(
               'div',
-              { className: 'vocasnap-section-title' },
-              'Từ điển Anh - Anh',
-              dict.lemma ? el('span', { className: 'vocasnap-lemma-tag', text: `(từ gốc: ${dict.lemma})` }) : null
-            ),
-            ...dict.meanings.map((m) => {
-              const initialDefs = m.definitions.slice(0, 2);
-              const extraDefs = m.definitions.slice(2);
-              const defList = el('ol', { className: 'vocasnap-def-list' }, ...initialDefs.map(buildDefItem));
-              const moreDefsBtn =
-                extraDefs.length > 0
-                  ? el('button', {
-                      type: 'button',
-                      className: 'vocasnap-more-btn',
-                      text: `Xem thêm ${extraDefs.length} định nghĩa`,
-                      on: {
-                        click: () => {
-                          extraDefs.forEach((d) => defList.appendChild(buildDefItem(d)));
-                          moreDefsBtn.remove();
-                        }
-                      }
-                    })
-                  : null;
-
-              return el(
+              { className: 'vocasnap-section-card' },
+              el(
                 'div',
-                { className: 'vocasnap-meaning-block' },
-                el('span', {
-                  className: 'vocasnap-pos-tag',
-                  text: `${m.partOfSpeechVi || m.partOfSpeech} · ${m.partOfSpeech}`
-                }),
-                defList,
-                moreDefsBtn,
-                m.synonyms?.length
-                  ? el(
-                      'div',
-                      { className: 'vocasnap-synonyms' },
-                      el('span', { className: 'vocasnap-syn-label', text: 'Đồng nghĩa:' }),
-                      ...m.synonyms.map((syn) =>
-                        el('button', {
-                          type: 'button',
-                          className: 'vocasnap-syn-chip',
-                          text: syn,
-                          on: { click: () => performLookup(syn, anchorRect) }
-                        })
+                { className: 'vocasnap-section-title violet' },
+                'Giải nghĩa & Ví dụ',
+                dictObj.lemma ? el('span', { className: 'vocasnap-lemma-tag', text: `từ gốc: ${dictObj.lemma}` }) : null
+              ),
+              ...dictObj.meanings.map((m) => {
+                const initialDefs = m.definitions.slice(0, 2);
+                const extraDefs = m.definitions.slice(2);
+                const defList = el(
+                  'div',
+                  { className: 'vocasnap-def-list' },
+                  ...initialDefs.map((d, idx) => buildDefItem(d, idx))
+                );
+                const moreDefsBtn =
+                  extraDefs.length > 0
+                    ? el('button', {
+                        type: 'button',
+                        className: 'vocasnap-more-btn',
+                        text: `Xem thêm ${extraDefs.length} nghĩa`,
+                        on: {
+                          click: async () => {
+                            const needTranslate = extraDefs.filter((d) => !d.viLoaded);
+                            if (needTranslate.length > 0) {
+                              moreDefsBtn.disabled = true;
+                              moreDefsBtn.textContent = 'Đang tải...';
+                              const lines = [];
+                              const slots = [];
+                              for (const d of needTranslate) {
+                                const defIdx = lines.length;
+                                lines.push(d.definition || '');
+                                const exIdx = d.example ? lines.length : -1;
+                                if (d.example) lines.push(d.example);
+                                slots.push({ d, defIdx, exIdx });
+                              }
+                              const resp = await sendRuntimeMessage({ type: 'TRANSLATE_BATCH', texts: lines });
+                              if (resp?.ok && Array.isArray(resp.translations)) {
+                                for (const { d, defIdx, exIdx } of slots) {
+                                  if (resp.translations[defIdx]) d.definitionVi = resp.translations[defIdx];
+                                  if (exIdx >= 0 && resp.translations[exIdx]) d.exampleVi = resp.translations[exIdx];
+                                  d.viLoaded = true;
+                                }
+                              }
+                            }
+                            extraDefs.forEach((d, idx) => defList.appendChild(buildDefItem(d, initialDefs.length + idx)));
+                            moreDefsBtn.remove();
+                          }
+                        }
+                      })
+                    : null;
+
+                return el(
+                  'div',
+                  { className: 'vocasnap-meaning-block' },
+                  el('span', {
+                    className: `vocasnap-pos-tag ${posClassOf(m.partOfSpeech, m.partOfSpeechVi)}`,
+                    text: m.partOfSpeechVi || m.partOfSpeech
+                  }),
+                  defList,
+                  moreDefsBtn,
+                  m.synonyms?.length
+                    ? el(
+                        'div',
+                        { className: 'vocasnap-synonyms' },
+                        el('span', { className: 'vocasnap-syn-label', text: 'Đồng nghĩa:' }),
+                        ...m.synonyms.map((syn) =>
+                          el('button', {
+                            type: 'button',
+                            className: 'vocasnap-syn-chip',
+                            text: syn,
+                            on: { click: () => performLookup(syn, anchorRect) }
+                          })
+                        )
                       )
-                    )
-                  : null
-              );
-            })
-          )
-        : el('div', {
-            className: 'vocasnap-footer-hint',
-            text: 'Không tìm thấy định nghĩa Anh-Anh chi tiết cho từ này.'
-          });
+                    : null
+                );
+              })
+            )
+          : el('div', {
+              className: 'vocasnap-footer-hint',
+              text: 'Chưa có ví dụ chi tiết cho từ này.'
+            });
+
+      const buildDictSkeleton = () =>
+        el(
+          'div',
+          { className: 'vocasnap-section-card' },
+          el('div', { className: 'vocasnap-section-title violet', text: 'Giải nghĩa & Ví dụ' }),
+          el('div', { className: 'vocasnap-skeleton-line' }),
+          el('div', { className: 'vocasnap-skeleton-line short' })
+        );
+
+      const wordHeadingEl = el('h3', { className: 'vocasnap-word', text: dict?.word || result.query });
+      let pronNode = buildPronunciationRow(result.query, dict, Boolean(result.dictPending));
+      const viDictSection = buildViDictSection(result.viDict);
+      let dictNode = result.dictPending ? buildDictSkeleton() : buildDictSection(dict);
 
       card = el(
         'div',
@@ -1417,15 +943,11 @@
           { className: 'vocasnap-header' },
           el(
             'div',
-            { className: 'vocasnap-title-wrap' },
-            el(
-              'div',
-              { className: 'vocasnap-word-row' },
-              el('h3', { className: 'vocasnap-word', text: dict?.word || result.query }),
-              dict?.phonetic ? el('span', { className: 'vocasnap-phonetic', text: dict.phonetic }) : null
-            )
+            { className: 'vocasnap-header-top' },
+            el('div', { className: 'vocasnap-title-wrap' }, wordHeadingEl),
+            el('div', { className: 'vocasnap-actions' }, saveBtn, closeBtn)
           ),
-          el('div', { className: 'vocasnap-actions' }, speakBtn, saveBtn, closeBtn)
+          pronNode
         ),
         folderUi.row,
         el(
@@ -1437,16 +959,54 @@
             el(
               'div',
               { className: 'vocasnap-primary-head' },
-              el('div', { className: 'vocasnap-primary-label', text: 'Nghĩa tiếng Việt' }),
+              el('div', { className: 'vocasnap-primary-label', text: 'Nghĩa chính' }),
               editBtn
             ),
             primaryBody
           ),
           contextSection,
           viDictSection,
-          dictSection
+          dictNode
         )
       );
+
+      if (result.dictPending && contextOpts.dictPromise) {
+        contextOpts.dictPromise.then((dictResp) => {
+          if (contextOpts.requestId !== currentRequestId) return;
+          result.dictPending = false;
+          result.dictionary = dictResp?.ok ? dictResp.dictionary || null : null;
+
+          if (result.dictionary?.word) {
+            wordHeadingEl.textContent = result.dictionary.word;
+          }
+
+          const nextPron = buildPronunciationRow(result.query, result.dictionary, false);
+          pronNode.replaceWith(nextPron);
+          pronNode = nextPron;
+
+          if ((!result.viDict || result.viDict.length === 0) && dictResp?.lemmaViDict?.length) {
+            result.viDict = dictResp.lemmaViDict;
+            const nextViDict = buildViDictSection(result.viDict);
+            if (nextViDict) dictNode.before(nextViDict);
+            if (!result.customViMeaning && dictResp.lemmaTranslation) {
+              result.customViMeaning = dictResp.lemmaTranslation;
+              primaryTextEl.textContent = dictResp.lemmaTranslation;
+            }
+          }
+
+          const nextDict = buildDictSection(result.dictionary);
+          dictNode.replaceWith(nextDict);
+          dictNode = nextDict;
+
+          // Gently clamp vertically only if card expansion overflows bottom viewport
+          const rect = card.getBoundingClientRect();
+          const maxBottom = window.innerHeight - 12;
+          if (rect.bottom > maxBottom) {
+            const nextTop = Math.max(12, Math.round(rect.top - (rect.bottom - maxBottom)));
+            card.style.top = `${nextTop}px`;
+          }
+        });
+      }
     } else {
       const copyBtn = el('button', {
         type: 'button',
@@ -1468,6 +1028,9 @@
         }
       });
 
+      const ukSentenceBtn = buildSpeakPill('uk', result.query, '', '', true);
+      const usSentenceBtn = buildSpeakPill('us', result.query, '', '', true);
+
       card = el(
         'div',
         { className: 'vocasnap-card' },
@@ -1476,10 +1039,14 @@
           { className: 'vocasnap-header' },
           el(
             'div',
-            { className: 'vocasnap-title-wrap' },
-            el('span', { className: 'vocasnap-mode-badge', text: 'Dịch câu / đoạn văn' })
-          ),
-          el('div', { className: 'vocasnap-actions' }, speakBtn, copyBtn, saveBtn, closeBtn)
+            { className: 'vocasnap-header-top' },
+            el(
+              'div',
+              { className: 'vocasnap-title-wrap' },
+              el('span', { className: 'vocasnap-mode-badge', text: 'Dịch câu / đoạn văn' })
+            ),
+            el('div', { className: 'vocasnap-actions' }, ukSentenceBtn, usSentenceBtn, copyBtn, saveBtn, closeBtn)
+          )
         ),
         folderUi.row,
         el(
@@ -1513,7 +1080,7 @@
     currentAnchorRect = anchorRect;
     showLoadingCard(text, anchorRect);
 
-    const lookupPromise = sendRuntimeMessage({ type: 'LOOKUP', text });
+    const lookupPromise = sendRuntimeMessage({ type: 'LOOKUP_FAST', text });
     const shouldTranslateCtx =
       Boolean(contextSentence) &&
       settings.contextTranslation !== false &&
@@ -1530,9 +1097,18 @@
       return;
     }
 
+    const dictPromise =
+      resp.mode === 'word' && resp.dictPending
+        ? sendRuntimeMessage({
+            type: 'LOOKUP_DICT',
+            word: resp.query,
+            needLemmaViDict: !resp.viDict?.length
+          })
+        : null;
+
     resp.contextSentence = contextSentence || '';
     resp.contextTranslation = '';
-    renderResultCard(resp, anchorRect, { ctxPromise, requestId });
+    renderResultCard(resp, anchorRect, { ctxPromise, dictPromise, requestId });
   }
 
   function getSelectionRect(selection) {
@@ -1604,7 +1180,7 @@
         } else {
           performLookup(text, anchorRect, contextSentence);
         }
-      }, 150);
+      }, 70);
     },
     true
   );

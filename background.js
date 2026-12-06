@@ -1,3 +1,5 @@
+importScripts('background-ipa.js', 'background-dict.js');
+
 const DEFAULT_SETTINGS = {
   enabled: true,
   triggerMode: 'auto',
@@ -28,8 +30,13 @@ const POS_VI_MAP = {
   idiom: 'Thành ngữ'
 };
 
-const MAX_CACHE_SIZE = 100;
+const MAX_CACHE_SIZE = 150;
 const lookupCache = new Map();
+const inflightDict = new Map();
+const pendingBaseMap = new Map();
+let cacheLoaded = false;
+let cacheLoadPromise = null;
+let persistTimer = null;
 
 function mapPosToVi(pos) {
   if (!pos || typeof pos !== 'string') return '';
@@ -204,135 +211,6 @@ async function translateText(text) {
   }
 }
 
-function getLemmaCandidates(word) {
-  const w = (word || '').toLowerCase();
-  if (w.length < 4 || !/^[a-z]+$/.test(w)) return [];
-  const candidates = [];
-  const add = (c) => {
-    if (c && c.length >= 2 && c !== w && !candidates.includes(c)) candidates.push(c);
-  };
-
-  if (w.endsWith('ies') && w.length > 4) {
-    add(w.slice(0, -3) + 'y');
-  } else if (w.endsWith('es') && w.length > 4) {
-    add(w.slice(0, -1));
-    add(w.slice(0, -2));
-  } else if (w.endsWith('s') && w.length > 3 && !w.endsWith('ss')) {
-    add(w.slice(0, -1));
-  }
-
-  if (w.endsWith('ied') && w.length > 4) {
-    add(w.slice(0, -3) + 'y');
-  } else if (w.endsWith('ed') && w.length > 4) {
-    add(w.slice(0, -1));
-    const stem = w.slice(0, -2);
-    add(stem);
-    if (/([bcdfghjklmnpqrstvwxz])\1$/.test(stem)) add(stem.slice(0, -1));
-  }
-
-  if (w.endsWith('ing') && w.length > 5) {
-    const stem = w.slice(0, -3);
-    add(stem);
-    add(stem + 'e');
-    if (/([bcdfghjklmnpqrstvwxz])\1$/.test(stem)) add(stem.slice(0, -1));
-  }
-
-  return candidates.slice(0, 3);
-}
-
-async function fetchDictionaryEntry(cleanWord) {
-  try {
-    const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`;
-    const resp = await fetch(url);
-    if (!resp.ok) return null;
-
-    const entries = await resp.json();
-    if (!Array.isArray(entries) || entries.length === 0) return null;
-
-    let phonetic = '';
-    let audioUs = '';
-    let audioAny = '';
-
-    for (const entry of entries) {
-      if (!phonetic && typeof entry.phonetic === 'string' && entry.phonetic.trim()) {
-        phonetic = entry.phonetic.trim();
-      }
-      if (Array.isArray(entry.phonetics)) {
-        for (const p of entry.phonetics) {
-          if (!phonetic && typeof p?.text === 'string' && p.text.trim()) {
-            phonetic = p.text.trim();
-          }
-          if (typeof p?.audio === 'string' && p.audio.trim()) {
-            let audio = p.audio.trim();
-            if (audio.startsWith('//')) audio = `https:${audio}`;
-            if (!audioAny) audioAny = audio;
-            if (!audioUs && /-us\./i.test(audio)) audioUs = audio;
-          }
-        }
-      }
-    }
-
-    const seenPos = new Set();
-    const meanings = [];
-
-    for (const entry of entries) {
-      if (!Array.isArray(entry.meanings)) continue;
-      for (const m of entry.meanings) {
-        const pos = typeof m?.partOfSpeech === 'string' ? m.partOfSpeech.trim().toLowerCase() : '';
-        if (!pos || seenPos.has(pos)) continue;
-
-        const defs = Array.isArray(m.definitions)
-          ? m.definitions
-              .filter((d) => typeof d?.definition === 'string' && d.definition.trim())
-              .slice(0, 6)
-              .map((d) => ({
-                definition: d.definition.trim(),
-                example: typeof d.example === 'string' ? d.example.trim() : ''
-              }))
-          : [];
-
-        if (defs.length === 0) continue;
-
-        seenPos.add(pos);
-        const synonyms = Array.isArray(m.synonyms)
-          ? m.synonyms.filter((s) => typeof s === 'string' && s.trim()).slice(0, 5)
-          : [];
-
-        meanings.push({
-          partOfSpeech: pos,
-          partOfSpeechVi: mapPosToVi(pos),
-          definitions: defs,
-          synonyms
-        });
-
-        if (meanings.length >= 5) break;
-      }
-      if (meanings.length >= 5) break;
-    }
-
-    return {
-      word: entries[0]?.word || cleanWord,
-      phonetic,
-      audioUrl: audioUs || audioAny,
-      meanings
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function fetchDictionary(word) {
-  const cleanWord = word.trim().replace(/’/g, "'").toLowerCase();
-  const direct = await fetchDictionaryEntry(cleanWord);
-  if (direct) return direct;
-
-  for (const candidate of getLemmaCandidates(cleanWord)) {
-    const entry = await fetchDictionaryEntry(candidate);
-    if (entry) return { ...entry, lemma: candidate };
-  }
-  return null;
-}
-
 async function getStorageData(keys) {
   return await chrome.storage.local.get(keys);
 }
@@ -411,6 +289,45 @@ async function handleDeleteFolder(id) {
   return { ok: true, folders: updatedFolders, vocabList: updatedVocab, settings: updatedSettings };
 }
 
+async function ensureCacheLoaded() {
+  if (cacheLoaded) return;
+  if (cacheLoadPromise) return cacheLoadPromise;
+  cacheLoadPromise = (async () => {
+    try {
+      if (chrome?.storage?.session) {
+        const stored = await chrome.storage.session.get(['lookupCacheEntries']);
+        const entries = stored?.lookupCacheEntries;
+        if (Array.isArray(entries)) {
+          for (const entry of entries) {
+            if (Array.isArray(entry) && typeof entry[0] === 'string' && !lookupCache.has(entry[0])) {
+              lookupCache.set(entry[0], entry[1]);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore unavailable session storage
+    } finally {
+      cacheLoaded = true;
+    }
+  })();
+  return cacheLoadPromise;
+}
+
+function scheduleCachePersist() {
+  if (!chrome?.storage?.session) return;
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try {
+      chrome.storage.session
+        .set({ lookupCacheEntries: Array.from(lookupCache.entries()).slice(-MAX_CACHE_SIZE) })
+        .catch(() => {});
+    } catch {
+      // Ignore storage quota or shutdown errors
+    }
+  }, 150);
+}
+
 function setCache(key, value) {
   if (lookupCache.has(key)) {
     lookupCache.delete(key);
@@ -419,24 +336,66 @@ function setCache(key, value) {
     lookupCache.delete(oldestKey);
   }
   lookupCache.set(key, value);
+  scheduleCachePersist();
 }
 
-async function handleLookup(rawText) {
-  const trimmedOriginal = (rawText || '').trim();
-  if (!trimmedOriginal) {
-    return { ok: false, error: 'Văn bản trống.' };
-  }
+function loadEnrichedDict(query) {
+  const key = query.toLowerCase();
+  const existing = inflightDict.get(key);
+  if (existing) return existing;
 
+  const promise = (async () => {
+    const dict = await VocaSnapDict.fetchDictionary(query, mapPosToVi);
+    if (dict?.meanings?.length) {
+      await VocaSnapDict.enrichDictionaryWithVi(dict, translateViaGoogle, 2);
+    }
+    return dict;
+  })().finally(() => {
+    inflightDict.delete(key);
+  });
+
+  inflightDict.set(key, promise);
+  return promise;
+}
+
+async function attachVocabMeta(baseResult) {
+  const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
+  const targetId = normalizeVocabId(baseResult.query);
+  const existing = vocabList.find((item) => item.id === targetId);
+
+  return {
+    ...baseResult,
+    saved: Boolean(existing),
+    savedId: existing ? existing.id : targetId,
+    savedViMeaning: existing ? existing.viMeaning : '',
+    savedFolderId: existing ? resolveFolderId(existing.folderId, folders) : '',
+    defaultFolderId: resolveFolderId(settings.defaultFolderId, folders),
+    folders
+  };
+}
+
+function parseQuery(rawText) {
+  const trimmedOriginal = (rawText || '').trim();
+  if (!trimmedOriginal) return null;
   const strippedWord = stripEdgePunctuation(trimmedOriginal);
   const single = isSingleWord(strippedWord);
   const query = single ? strippedWord : trimmedOriginal;
   const cacheKey = `${single ? 'w' : 's'}:${single ? query.toLowerCase() : query}`;
+  return { single, query, cacheKey };
+}
+
+async function handleLookup(rawText) {
+  const parsed = parseQuery(rawText);
+  if (!parsed) return { ok: false, error: 'Văn bản trống.' };
+
+  await ensureCacheLoaded();
+  const { single, query, cacheKey } = parsed;
 
   let baseResult = lookupCache.get(cacheKey);
   if (!baseResult) {
     const [transResult, dictResult] = await Promise.all([
       translateText(query),
-      single ? fetchDictionary(query) : Promise.resolve(null)
+      single ? loadEnrichedDict(query) : Promise.resolve(null)
     ]);
 
     if (single && transResult.viDict.length === 0 && dictResult?.lemma) {
@@ -459,25 +418,93 @@ async function handleLookup(rawText) {
     setCache(cacheKey, baseResult);
   }
 
-  const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
-  const targetId = normalizeVocabId(baseResult.query);
-  const existing = vocabList.find((item) => item.id === targetId);
+  return attachVocabMeta(baseResult);
+}
 
-  return {
-    ...baseResult,
-    saved: Boolean(existing),
-    savedId: existing ? existing.id : targetId,
-    savedViMeaning: existing ? existing.viMeaning : '',
-    savedFolderId: existing ? resolveFolderId(existing.folderId, folders) : '',
-    defaultFolderId: resolveFolderId(settings.defaultFolderId, folders),
-    folders
+async function handleLookupFast(rawText) {
+  const parsed = parseQuery(rawText);
+  if (!parsed) return { ok: false, error: 'Văn bản trống.' };
+
+  await ensureCacheLoaded();
+  const { single, query, cacheKey } = parsed;
+
+  const cached = lookupCache.get(cacheKey);
+  if (cached) {
+    const res = await attachVocabMeta(cached);
+    return { ...res, dictPending: false };
+  }
+
+  // Fire dictionary + IPA + Vi-definition pipeline in parallel without awaiting it in Phase 1
+  if (single) void loadEnrichedDict(query).catch(() => null);
+
+  const [transResult, meta] = await Promise.all([
+    translateText(query),
+    attachVocabMeta({ query })
+  ]);
+
+  const baseResult = {
+    ok: true,
+    mode: single ? 'word' : 'sentence',
+    query,
+    translation: transResult.translation,
+    detectedLang: transResult.detectedLang,
+    viDict: transResult.viDict,
+    dictionary: null
   };
+
+  if (single) {
+    pendingBaseMap.set(cacheKey, baseResult);
+    return { ...meta, ...baseResult, dictPending: true };
+  }
+
+  setCache(cacheKey, baseResult);
+  return { ...meta, ...baseResult, dictPending: false };
+}
+
+async function handleLookupDict(rawWord, needLemmaViDict = false) {
+  const cleanWord = stripEdgePunctuation((rawWord || '').trim());
+  if (!cleanWord) return { ok: false, error: 'Văn bản trống.' };
+
+  await ensureCacheLoaded();
+  const cacheKey = `w:${cleanWord.toLowerCase()}`;
+  const cached = lookupCache.get(cacheKey);
+  if (cached && cached.dictionary !== undefined) {
+    return { ok: true, dictionary: cached.dictionary, lemmaViDict: null, lemmaTranslation: '' };
+  }
+
+  const dictResult = await loadEnrichedDict(cleanWord);
+  let lemmaViDict = null;
+  let lemmaTranslation = '';
+
+  if (needLemmaViDict && dictResult?.lemma) {
+    const lemmaTrans = await translateViaGoogle(dictResult.lemma, true).catch(() => null);
+    if (lemmaTrans?.viDict?.length) {
+      lemmaViDict = lemmaTrans.viDict;
+      lemmaTranslation = lemmaTrans.translation || '';
+    }
+  }
+
+  const pendingBase = pendingBaseMap.get(cacheKey);
+  if (pendingBase) {
+    pendingBaseMap.delete(cacheKey);
+    const fullEntry = {
+      ...pendingBase,
+      dictionary: dictResult,
+      ...(lemmaViDict && (!pendingBase.viDict || pendingBase.viDict.length === 0)
+        ? { viDict: lemmaViDict, translation: pendingBase.translation || lemmaTranslation }
+        : {})
+    };
+    setCache(cacheKey, fullEntry);
+  }
+
+  return { ok: true, dictionary: dictResult, lemmaViDict, lemmaTranslation };
 }
 
 async function handleTranslateSnippet(rawText) {
   const clean = (rawText || '').trim().replace(/\s+/g, ' ');
   if (!clean) return { ok: false, error: 'Văn bản trống.' };
 
+  await ensureCacheLoaded();
   const cacheKey = `ctx:${clean}`;
   const cached = lookupCache.get(cacheKey);
   if (typeof cached === 'string') {
@@ -525,12 +552,18 @@ async function handleSaveVocab(item) {
     word: wordText,
     isWord: typeof item.isWord === 'boolean' ? item.isWord : isSingleWord(wordText),
     phonetic: item.phonetic || prev?.phonetic || '',
+    phoneticUk: item.phoneticUk || prev?.phoneticUk || '',
+    phoneticUs: item.phoneticUs || prev?.phoneticUs || '',
     partOfSpeech: item.partOfSpeech || prev?.partOfSpeech || '',
     viMeaning: (item.viMeaning || prev?.viMeaning || '').trim(),
     viExtra: Array.isArray(item.viExtra) ? item.viExtra : prev?.viExtra || [],
     enDefinition: item.enDefinition || prev?.enDefinition || '',
+    viDefinition: item.viDefinition || prev?.viDefinition || '',
     example: item.example || prev?.example || '',
+    exampleVi: item.exampleVi || prev?.exampleVi || '',
     audioUrl: item.audioUrl || prev?.audioUrl || '',
+    audioUk: item.audioUk || prev?.audioUk || '',
+    audioUs: item.audioUs || prev?.audioUs || '',
     sourceUrl: item.sourceUrl || prev?.sourceUrl || '',
     sourceTitle: item.sourceTitle || prev?.sourceTitle || '',
     contextSentence: (typeof item.contextSentence === 'string' ? item.contextSentence : prev?.contextSentence || '').trim(),
@@ -623,8 +656,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           sendResponse(result);
           break;
         }
+        case 'LOOKUP_FAST': {
+          const result = await handleLookupFast(message.text);
+          sendResponse(result);
+          break;
+        }
+        case 'LOOKUP_DICT': {
+          const result = await handleLookupDict(message.word, Boolean(message.needLemmaViDict));
+          sendResponse(result);
+          break;
+        }
         case 'TRANSLATE_TEXT': {
           const result = await handleTranslateSnippet(message.text);
+          sendResponse(result);
+          break;
+        }
+        case 'TRANSLATE_BATCH': {
+          const texts = Array.isArray(message.texts) ? message.texts : [];
+          const translations = await VocaSnapDict.translateBatchLines(texts, translateViaGoogle);
+          sendResponse({ ok: true, translations });
+          break;
+        }
+        case 'FETCH_AUDIO': {
+          const result = await VocaSnapDict.fetchPronunciationAudio(message);
           sendResponse(result);
           break;
         }

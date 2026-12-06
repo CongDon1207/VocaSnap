@@ -7,8 +7,8 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 - **Bôi đen 1 từ tiếng Anh**:
   - Tự động hiển thị nghĩa tiếng Việt chính xác theo từng loại từ (Danh từ, Động từ, Tính từ, Trạng từ...), hỗ trợ quy đổi về từ gốc (VD: `exposures` → `exposure`) và mở rộng thêm nghĩa.
   - Tự động trích và dịch **câu ngữ cảnh** chứa từ đang tra để đối chiếu nghĩa theo tình huống thực tế (có thể bật/tắt trong Cài đặt).
-  - Hiển thị phiên âm IPA, nút nghe phát âm chuẩn (US/Speech Synthesis).
-  - Hiển thị định nghĩa Anh - Anh (kèm nút **Dịch** từng định nghĩa), câu ví dụ và các từ đồng nghĩa có thể bấm để tra tiếp.
+  - Hiển thị phiên âm IPA đầy đủ từ nhiều nguồn (kể cả từ chia thì/số nhiều hoặc từ hiếm), kèm 2 nút phát âm **UK** và **US**.
+  - Hiển thị giải nghĩa bằng tiếng Việt theo từng loại từ, hộp ví dụ song ngữ (câu tiếng Anh + bản dịch tiếng Việt) và các từ đồng nghĩa có thể bấm để tra tiếp.
 - **Bôi đen câu dài hoặc cả đoạn văn**:
   - Tự động chia nhỏ đoạn văn dài để dịch mượt mà sang tiếng Việt, giữ nguyên ngắt dòng.
   - Có nút **Sao chép**, nút **Đọc tiếng Anh**, và mục xem lại văn bản gốc.
@@ -37,6 +37,10 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 
 - `manifest.json` — Cấu hình Manifest V3 của tiện ích
 - `background.js` — Service worker xử lý tra từ điển, dịch thuật, cache và lưu trữ
+- `background-ipa.js` — Module chuẩn hóa từ gốc và bổ sung phiên âm IPA (UK/US) từ nhiều nguồn
+- `background-dict.js` — Module tra cứu từ điển, dịch giải nghĩa/ví dụ và tải audio phát âm UK/US
+- `shared/speech.js` — Tiện ích phát âm UK/US, phân loại màu từ loại và xử lý hiển thị IPA dùng chung
+- `content-styles.js` — Bộ CSS giao diện thẻ nổi Shadow DOM
 - `content.js` — Script hiển thị khung tra cứu bằng Shadow DOM trên trang web
 - `popup.html`, `popup.css`, `popup.js` — Giao diện sổ từ vựng, tra nhanh, flashcard và cài đặt
 - `icons/` — Bộ icon 16x16, 48x48, 128x128
