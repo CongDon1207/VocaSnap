@@ -2,140 +2,118 @@
   const MAX_AUDIO_CACHE = 60;
   const audioCache = new Map();
 
-  async function fetchDictionaryEntry(cleanWord, mapPosToVi) {
-    const { normalizeIpa, fetchWithTimeout } = self.VocaSnapIpa;
-    try {
-      const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`;
-      const resp = await fetchWithTimeout(url, 3000);
-      if (!resp.ok) return null;
+  function accentOf(url) {
+    const match = url.match(/[-_](uk|gb|us)(?:[_.-]|$)/i);
+    return match ? (match[1].toLowerCase() === 'us' ? 'us' : 'uk') : '';
+  }
 
-      const entries = await resp.json();
-      if (!Array.isArray(entries) || entries.length === 0) return null;
+  function pronunciation(entries) {
+    const { normalizeIpa } = self.VocaSnapIpa;
+    const result = { phoneticAny: '', audioUk: '', audioUs: '' };
+    for (const entry of entries) {
+      result.phoneticAny ||= normalizeIpa(entry.phonetic);
+      for (const p of entry.phonetics || []) {
+        const ipa = normalizeIpa(p?.text);
+        result.phoneticAny ||= ipa;
+        if (typeof p?.audio !== 'string') continue;
+        const audio = p.audio.trim().replace(/^\/\//, 'https://');
+        const accent = accentOf(audio);
+        if (!accent) continue;
+        const suffix = accent === 'uk' ? 'Uk' : 'Us';
+        result['audio' + suffix] ||= audio;
+        result['phonetic' + suffix] ||= ipa;
+      }
+    }
+    return result;
+  }
 
-      let phoneticUk = '';
-      let phoneticUs = '';
-      let phoneticAny = '';
-      let audioUk = '';
-      let audioUs = '';
-      let audioAny = '';
+  function mergeMeanings(groups, mapPosToVi) {
+    const byPos = new Map();
+    for (const group of groups) {
+      const pos = group.partOfSpeech?.trim().toLowerCase();
+      const definitions = group.definitions || group.senses;
+      if (!pos || !Array.isArray(definitions) || !definitions.length) continue;
+      if (!byPos.has(pos)) byPos.set(pos, { lists: [], synonyms: new Set() });
+      const bucket = byPos.get(pos);
+      bucket.lists.push(definitions);
+      for (const synonym of group.synonyms || []) {
+        if (typeof synonym === 'string' && synonym.trim()) bucket.synonyms.add(synonym.trim());
+      }
+    }
 
-      for (const entry of entries) {
-        if (!phoneticAny) phoneticAny = normalizeIpa(entry.phonetic);
-        if (!Array.isArray(entry.phonetics)) continue;
-        for (const p of entry.phonetics) {
-          const ipa = normalizeIpa(p?.text);
-          let audio = typeof p?.audio === 'string' ? p.audio.trim() : '';
-          if (audio.startsWith('//')) audio = `https:${audio}`;
-
-          if (ipa && !phoneticAny) phoneticAny = ipa;
-          if (!audio) continue;
-          if (!audioAny) audioAny = audio;
-          if (/(?:^|[-_/])uk\./i.test(audio)) {
-            if (!audioUk) audioUk = audio;
-            if (ipa && !phoneticUk) phoneticUk = ipa;
-          } else if (/(?:^|[-_/])us\./i.test(audio)) {
-            if (!audioUs) audioUs = audio;
-            if (ipa && !phoneticUs) phoneticUs = ipa;
+    const meanings = [];
+    for (const [pos, { lists, synonyms }] of byPos) {
+      const seen = new Map();
+      // Interleave homonyms before applying the display limit.
+      for (let i = 0; lists.some((list) => i < list.length) && seen.size < 6; i++) {
+        for (const list of lists) {
+          const d = list[i];
+          if (typeof d?.definition !== 'string' || !d.definition.trim()) continue;
+          const definition = d.definition.trim();
+          const key = definition.toLowerCase().replace(/\s+/g, ' ').replace(/[.]$/, '');
+          const example = d.example || d.examples?.[0];
+          if (!seen.has(key)) seen.set(key, { definition, definitionVi: '', example: '', exampleVi: '' });
+          if (typeof example === 'string') seen.get(key).example ||= example.trim();
+          for (const syn of d.synonyms || []) {
+            if (typeof syn === 'string' && syn.trim()) synonyms.add(syn.trim());
           }
+          if (seen.size >= 6) break;
         }
       }
+      if (!seen.size) continue;
+      meanings.push({
+        partOfSpeech: pos, partOfSpeechVi: mapPosToVi(pos),
+        definitions: [...seen.values()], synonyms: [...synonyms].slice(0, 5)
+      });
+      if (meanings.length === 5) break;
+    }
+    return meanings;
+  }
 
-      const seenPos = new Set();
-      const meanings = [];
-      for (const entry of entries) {
-        if (!Array.isArray(entry.meanings)) continue;
-        for (const m of entry.meanings) {
-          const pos = typeof m?.partOfSpeech === 'string' ? m.partOfSpeech.trim().toLowerCase() : '';
-          if (!pos || seenPos.has(pos)) continue;
-
-          const defs = Array.isArray(m.definitions)
-            ? m.definitions
-                .filter((d) => typeof d?.definition === 'string' && d.definition.trim())
-                .slice(0, 6)
-                .map((d) => ({
-                  definition: d.definition.trim(),
-                  definitionVi: '',
-                  example: typeof d.example === 'string' ? d.example.trim() : '',
-                  exampleVi: ''
-                }))
-            : [];
-          if (defs.length === 0) continue;
-
-          seenPos.add(pos);
-          const synonyms = Array.isArray(m.synonyms)
-            ? m.synonyms.filter((s) => typeof s === 'string' && s.trim()).slice(0, 5)
-            : [];
-          meanings.push({ partOfSpeech: pos, partOfSpeechVi: mapPosToVi(pos), definitions: defs, synonyms });
-          if (meanings.length >= 5) break;
-        }
-        if (meanings.length >= 5) break;
-      }
-
-      const phonetic = phoneticUs || phoneticUk || phoneticAny || '';
-      return {
-        word: entries[0]?.word || cleanWord,
-        phonetic,
-        phoneticUk,
-        phoneticUs,
-        phoneticAny,
-        audioUk,
-        audioUs,
-        audioUrl: audioUs || audioUk || audioAny,
-        meanings
-      };
-    } catch {
-      return null;
+  async function fetchEntries(word) {
+    const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`;
+    try {
+      const data = await VocaSnapNetwork.json(url, 3000);
+      if (!Array.isArray(data)) throw new Error('Invalid dictionary response.');
+      return { entries: data };
+    } catch (error) {
+      return { entries: [], failed: error.status !== 404 };
     }
   }
 
   async function fetchDictionary(word, mapPosToVi) {
-    const { getLemmaCandidates, fetchFreeDictIpa, fillMissingIpa } = self.VocaSnapIpa;
+    const { getLemmaCandidates, fetchFreeDictionary, fillMissingIpa } = self.VocaSnapIpa;
     const cleanWord = word.trim().replace(/’/g, "'").toLowerCase();
-    const freeDictPromise = fetchFreeDictIpa(cleanWord);
-    let entry = await fetchDictionaryEntry(cleanWord, mapPosToVi);
-    let lemma = '';
-
-    if (!entry) {
-      const candidates = getLemmaCandidates(cleanWord).slice(0, 3);
-      if (candidates.length > 0) {
-        const results = await Promise.all(
-          candidates.map((cand) => fetchDictionaryEntry(cand, mapPosToVi).then((e) => ({ cand, e })))
-        );
-        const match = results.find((r) => Boolean(r.e));
-        if (match) {
-          entry = match.e;
-          lemma = match.cand;
+    const [primary, free] = await Promise.all([fetchEntries(cleanWord), fetchFreeDictionary(cleanWord)]);
+    const audio = pronunciation(primary.entries);
+    const ipa = await fillMissingIpa(cleanWord, audio, free);
+    let groups = primary.entries.flatMap((e) => e.meanings || []);
+    const lemmas = free.lemmas;
+    let failed = primary.failed || free.failed || ipa.failed;
+    if (!groups.length && !free.entries.length && !primary.failed) {
+      for (const candidate of getLemmaCandidates(cleanWord)) {
+        const match = await fetchEntries(candidate);
+        if (match.failed) {
+          failed = true;
+          break;
+        }
+        groups = match.entries.flatMap((e) => e.meanings || []);
+        if (groups.length) {
+          lemmas.push(candidate);
+          break;
         }
       }
     }
-
-    const ipa = await fillMissingIpa(cleanWord, lemma, entry, freeDictPromise);
-    if (!entry) {
-      if (!ipa.phonetic) return null;
-      return {
-        word: cleanWord,
-        phonetic: ipa.phonetic,
-        phoneticUk: ipa.phoneticUk,
-        phoneticUs: ipa.phoneticUs,
-        audioUk: '',
-        audioUs: '',
-        audioUrl: '',
-        meanings: []
-      };
-    }
-
-    const result = {
-      word: entry.word,
-      phonetic: ipa.phonetic || entry.phonetic,
-      phoneticUk: ipa.phoneticUk,
-      phoneticUs: ipa.phoneticUs,
-      audioUk: entry.audioUk,
-      audioUs: entry.audioUs,
-      audioUrl: entry.audioUrl,
-      meanings: entry.meanings
+    const meanings = mergeMeanings([...groups, ...free.entries], mapPosToVi);
+    if (!meanings.length && !ipa.phonetic && !audio.audioUk && !audio.audioUs && failed) return null;
+    return {
+      word, meanings, lemma: lemmas.length === 1 ? lemmas[0] : '', lemmas,
+      lemmaParts: free.lemmaParts || [],
+      phonetic: ipa.phonetic, phoneticUk: ipa.phoneticUk, phoneticUs: ipa.phoneticUs,
+      audioUk: audio.audioUk, audioUs: audio.audioUs,
+      partial: Boolean(failed), missing: !meanings.length && !primary.entries.length && !free.entries.length,
+      fromWiktionary: free.entries.length ? cleanWord : ''
     };
-    if (lemma) result.lemma = lemma;
-    return result;
   }
 
   async function translateBatchLines(lines, translateViaGoogle) {
@@ -179,7 +157,8 @@
             mapped = true;
           }
         } catch {
-          // Fallback per item below
+          // Retrying each line on service or transport errors amplifies outages.
+          return;
         }
 
         if (!mapped) {
@@ -218,7 +197,8 @@
     for (const { d, defIdx, exIdx } of targets) {
       if (translated[defIdx]) d.definitionVi = translated[defIdx];
       if (exIdx >= 0 && translated[exIdx]) d.exampleVi = translated[exIdx];
-      d.viLoaded = true;
+      d.viLoaded = Boolean(d.definitionVi && (exIdx < 0 || d.exampleVi));
+      if (!d.viLoaded) dict.partial = true;
     }
     return dict;
   }
@@ -238,14 +218,13 @@
     audioCache.set(key, value);
   }
 
-  async function fetchAudioAsDataUrl(url, fallbackMime) {
-    const resp = await self.VocaSnapIpa.fetchWithTimeout(url, 4500);
-    if (!resp.ok) return '';
-    const buf = await resp.arrayBuffer();
-    if (!buf || buf.byteLength === 0) return '';
-    const rawType = (resp.headers.get('content-type') || fallbackMime).split(';')[0].trim();
-    const mime = rawType.startsWith('audio/') ? rawType : fallbackMime;
-    return `data:${mime};base64,${bufferToBase64(buf)}`;
+  async function fetchAudioAsDataUrl(url) {
+    return VocaSnapNetwork.request(url, 4500, async (resp) => {
+      const mime = (resp.headers.get('content-type') || '').split(';')[0].trim();
+      if (!mime.startsWith('audio/')) return '';
+      const buf = await resp.arrayBuffer();
+      return buf.byteLength ? `data:${mime};base64,${bufferToBase64(buf)}` : '';
+    });
   }
 
   async function fetchPronunciationAudio({ text, accent = 'us', audioUrl = '' } = {}) {
@@ -253,19 +232,19 @@
     const normAccent = accent === 'uk' ? 'uk' : 'us';
     if (!cleanText || cleanText.length > 200) return { ok: false };
 
-    const cacheKey = `${normAccent}:${cleanText.toLowerCase()}`;
+    const cacheKey = `${normAccent}:${cleanText}`;
     const cached = audioCache.get(cacheKey);
     if (cached) return { ok: true, dataUrl: cached };
 
     let dataUrl = '';
-    if (audioUrl) {
-      try { dataUrl = await fetchAudioAsDataUrl(audioUrl, 'audio/mpeg'); } catch { dataUrl = ''; }
+    if (audioUrl && accentOf(audioUrl) === normAccent && /^https:\/\/api\.dictionaryapi\.dev\//i.test(audioUrl)) {
+      try { dataUrl = await fetchAudioAsDataUrl(audioUrl); } catch { dataUrl = ''; }
     }
     if (!dataUrl) {
       try {
         const tl = normAccent === 'uk' ? 'en-GB' : 'en-US';
         const ttsUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${tl}&q=${encodeURIComponent(cleanText)}`;
-        dataUrl = await fetchAudioAsDataUrl(ttsUrl, 'audio/mpeg');
+        dataUrl = await fetchAudioAsDataUrl(ttsUrl);
       } catch {
         dataUrl = '';
       }

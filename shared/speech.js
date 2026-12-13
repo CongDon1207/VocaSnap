@@ -42,7 +42,8 @@
     if (byName.length > 0) {
       return byName[0];
     }
-    return voices.find((v) => /^en/i.test(v.lang || '')) || null;
+    // Let the engine resolve utter.lang if no matching voice is installed.
+    return null;
   }
 
   function speakWithSynthesis(text, accent, onDone) {

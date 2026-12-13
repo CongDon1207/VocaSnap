@@ -147,6 +147,13 @@ window.__VOCASNAP_STYLES__ = `
   .vocasnap-pos-tag.pos-adv { background: #f3e8ff; color: #7e22ce; }
   .vocasnap-pos-tag.pos-other { background: #f1f5f9; color: #475569; }
   .vocasnap-vidict-terms { color: #1e293b; font-weight: 500; line-height: 1.48; }
+  .vocasnap-term {
+    font: inherit; cursor: pointer; border: 1px solid #e0e7ff; border-radius: 6px;
+    color: #3730a3; background: #f5f7ff; padding: 2px 6px; margin: 0 4px 4px 0;
+  }
+  .vocasnap-term:hover { background: #e0e7ff; border-color: #818cf8; }
+  .vocasnap-feedback { padding: 5px 14px; color: #92400e; background: #fffbeb; overflow-wrap: anywhere; }
+  .vocasnap-feedback:empty { display: none; }
   .vocasnap-meaning-block { padding-top: 10px; margin-top: 10px; border-top: 1px solid #f1f5f9; }
   .vocasnap-meaning-block:first-of-type { border-top: none; margin-top: 0; padding-top: 0; }
   .vocasnap-def-list { display: flex; flex-direction: column; gap: 9px; margin-top: 8px; }

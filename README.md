@@ -25,6 +25,25 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
   - Hỗ trợ bôi đen -> chuột phải -> **Tra từ / Dịch tiếng Việt** trên mọi đoạn văn bản.
   - Tuỳ chọn tự động hiện khung dịch hoặc hiện nút nhỏ để bấm, và tắt riêng theo từng trang web.
 
+## VocaSnap 1.1.2
+
+- Word lookups combine definitions, examples and synonyms by part of speech. Verified base forms are shown separately from the selected word and its pronunciation.
+- Dictionary data includes adapted [Wiktionary](https://en.wiktionary.org/) entries via [FreeDictionaryAPI.com](https://freedictionaryapi.com/) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Lookup cards link to the original word.
+
+## VocaSnap 1.1.1
+
+- The worker saves the entry first, then fills missing details without delaying other vocabulary actions. Deleting or replacing the entry cancels these updates.
+- Word translations are cached locally for up to 7 days and dictionary results for up to 30 days. Sentence and context lookups stay in session storage. Confirmed misses expire after 10 minutes.
+- Requests share a four-request limit. Rate limits pause the affected service. UK and US playback use accent-specific recordings or speech synthesis.
+
+## VocaSnap 1.1.0
+
+- Click a Vietnamese term in the dictionary or Quick Lookup to save it as the main meaning. Choosing another term updates the saved entry.
+- Search words, meanings, notes and context without Vietnamese accents.
+- In Flashcards, press Space to flip, Left Arrow to mark a card as still learning, or Right Arrow to mark it as mastered.
+- Click **Undo** within five seconds of removing a word or clearing the list. Keep the popup or lookup card open until you undo.
+- Under Settings, **Backup JSON** exports the entire vocabulary, including source URLs, context, notes, progress and folders. Keep this file private. **Restore JSON** adds missing entries, matches folders by name and keeps existing entries and settings.
+
 ## Hướng dẫn cài đặt vào Google Chrome
 
 1. Mở Google Chrome và truy cập địa chỉ: `chrome://extensions/`
@@ -37,6 +56,7 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 
 - `manifest.json` — Cấu hình Manifest V3 của tiện ích
 - `background.js` — Service worker xử lý tra từ điển, dịch thuật, cache và lưu trữ
+- `background-network.js` — Shared request limits, timeouts and service cooldowns
 - `background-ipa.js` — Module chuẩn hóa từ gốc và bổ sung phiên âm IPA (UK/US) từ nhiều nguồn
 - `background-dict.js` — Module tra cứu từ điển, dịch giải nghĩa/ví dụ và tải audio phát âm UK/US
 - `shared/speech.js` — Tiện ích phát âm UK/US, phân loại màu từ loại và xử lý hiển thị IPA dùng chung

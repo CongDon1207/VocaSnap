@@ -60,6 +60,30 @@
       .replace(/'/g, '&#39;');
   }
 
+  function notify(text, token) {
+    const notice = document.createElement('div');
+    notice.className = 'notice';
+    notice.textContent = text;
+    if (token) {
+      const undo = document.createElement('button');
+      undo.className = 'mini-btn';
+      undo.textContent = 'Undo';
+      undo.addEventListener('click', async () => {
+        undo.disabled = true;
+        const resp = await sendMessage({ type: 'UNDO_REMOVE', token });
+        notice.remove();
+        if (resp.ok) {
+          vocabList = resp.vocabList;
+          folders = resp.folders;
+          refreshAll();
+        }
+      });
+      notice.appendChild(undo);
+    }
+    document.getElementById('notifications').appendChild(notice);
+    setTimeout(() => notice.remove(), 5000);
+  }
+
   function sendMessage(payload) {
     return new Promise((resolve) => {
       chrome.runtime.sendMessage(payload, (resp) => {
@@ -69,6 +93,11 @@
         }
         resolve(resp || { ok: false, error: 'Không có phản hồi.' });
       });
+    }).then((resp) => {
+      if (!resp.ok && !['FETCH_AUDIO', 'LOOKUP_FAST', 'LOOKUP_DICT', 'TRANSLATE_BATCH'].includes(payload.type)) {
+        notify(resp.error || 'Could not save changes.');
+      }
+      return resp;
     });
   }
 
@@ -365,20 +394,19 @@
     return safeSentence.replace(re, `<mark class="${markClass}">$1</mark>`);
   }
 
+  function searchKey(text) {
+    return (text || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\u0111/g, 'd');
+  }
+
   function getFilteredVocab() {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchKey(searchQuery.trim());
     return vocabList.filter((item) => {
       if (!matchesFolder(item, folderFilter)) return false;
       if (vocabFilter === 'learning' && item.mastered) return false;
       if (vocabFilter === 'mastered' && !item.mastered) return false;
       if (!q) return true;
-      return (
-        item.word.toLowerCase().includes(q) ||
-        (item.viMeaning || '').toLowerCase().includes(q) ||
-        (item.note || '').toLowerCase().includes(q) ||
-        (item.contextSentence || '').toLowerCase().includes(q) ||
-        (item.contextTranslation || '').toLowerCase().includes(q)
-      );
+      return [item.word, item.viMeaning, item.note, item.contextSentence, item.contextTranslation]
+        .some((value) => searchKey(value).includes(q));
     });
   }
 
@@ -471,7 +499,7 @@
       const item = vocabList.find((v) => v.id === id);
       if (!item) return;
 
-      bindSpeakButtons(card, item.word, item.audioUk || item.audioUrl || '', item.audioUs || item.audioUrl || '');
+      bindSpeakButtons(card, item.word, item.audioUk || '', item.audioUs || '');
 
       card.querySelector('.btn-master').addEventListener('click', async () => {
         const resp = await sendMessage({
@@ -490,8 +518,8 @@
         const resp = await sendMessage({ type: 'REMOVE_VOCAB', id });
         if (resp.ok) {
           vocabList = resp.vocabList;
-          renderVocabList();
-          rebuildFlashcardDeck(false);
+          refreshAll();
+          if (resp.token) notify('Removed: ' + item.word.slice(0, 45), resp.token);
         }
       });
 
@@ -548,6 +576,8 @@
         });
         if (resp.ok) {
           vocabList = resp.vocabList;
+        } else {
+          noteInput.value = item.note || '';
         }
       });
 
@@ -562,6 +592,8 @@
           if (resp.ok) {
             vocabList = resp.vocabList;
             refreshAll();
+          } else {
+            folderSelect.value = folderIdOf(item);
           }
         });
       }
@@ -661,6 +693,32 @@
     downloadFile(`${getExportBaseName()}.txt`, txt, 'text/plain;charset=utf-8;');
   });
 
+  const backupFile = document.getElementById('backupFile');
+  document.getElementById('backupBtn').addEventListener('click', async () => {
+    const resp = await sendMessage({ type: 'EXPORT_BACKUP' });
+    if (resp.ok) downloadFile('vocasnap-backup.json', JSON.stringify(resp.backup), 'application/json');
+  });
+
+  document.getElementById('restoreBtn').addEventListener('click', () => backupFile.click());
+  backupFile.addEventListener('change', async () => {
+    const file = backupFile.files[0];
+    if (!file) return;
+    backupFile.value = '';
+    let backup;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      notify('Cannot read this JSON file.');
+      return;
+    }
+    const resp = await sendMessage({ type: 'IMPORT_BACKUP', backup });
+    if (!resp.ok) return;
+    vocabList = resp.vocabList;
+    folders = resp.folders;
+    refreshAll();
+    notify(`Added ${resp.added} entries. Skipped ${backup.vocabList.length - resp.added} duplicates.`);
+  });
+
   clearAllBtn.addEventListener('click', async () => {
     if (vocabList.length === 0) return;
     if (!window.confirm('Bạn có chắc muốn xóa toàn bộ từ vựng đã lưu (ở mọi thư mục)?')) return;
@@ -668,34 +726,21 @@
     if (resp.ok) {
       vocabList = [];
       refreshAll({ resetDeck: true });
+      notify('Vocabulary cleared.', resp.token);
     }
   });
 
   /* Quick Lookup */
-  function buildQuickSavePayload(res) {
-    const firstMeaning = res.dictionary?.meanings?.[0];
-    const firstDef = firstMeaning?.definitions?.[0];
-    const viExtra = Array.isArray(res.viDict)
-      ? res.viDict.flatMap((g) => g.terms.slice(0, 3)).slice(0, 8)
-      : [];
-
+  function buildQuickSavePayload(res, term, pos) {
     return {
+      fromLookup: true,
       word: res.query,
       isWord: res.mode === 'word',
-      phonetic: res.dictionary?.phonetic || '',
-      phoneticUk: res.dictionary?.phoneticUk || '',
-      phoneticUs: res.dictionary?.phoneticUs || '',
-      partOfSpeech: firstMeaning?.partOfSpeechVi || res.viDict?.[0]?.pos || '',
-      viMeaning: res.translation || '',
-      viExtra,
-      enDefinition: firstDef?.definition || '',
-      viDefinition: firstDef?.definitionVi || '',
-      example: firstDef?.example || '',
-      exampleVi: firstDef?.exampleVi || '',
-      audioUrl: res.dictionary?.audioUrl || '',
-      audioUk: res.dictionary?.audioUk || '',
-      audioUs: res.dictionary?.audioUs || '',
-      sourceUrl: '',
+      viMeaning: term || res.translation,
+      selectedPos: pos,
+      viDict: res.viDict,
+      dictionary: res.dictionary,
+      dictPending: res.dictPending,
       sourceTitle: 'Tra nhanh trong tiện ích',
       folderId: res.targetFolderId || ''
     };
@@ -723,7 +768,9 @@
             (g) => `
               <div class="vidict-row">
                 <span class="pos-badge ${posClassOf(g.posEn, g.pos)}">${escapeHtml(g.pos || g.posEn)}</span>
-                <span class="vidict-terms">${escapeHtml(g.terms.join(', '))}</span>
+                <span class="vidict-terms">${g.terms.map((term) =>
+                  `<button type="button" class="mini-btn term-btn" title="Save this meaning" data-pos="${escapeHtml(g.pos)}">${escapeHtml(term)}</button>`
+                ).join('')}</span>
               </div>
             `
           )
@@ -743,12 +790,16 @@
       `;
     }
     const dict = res.dictionary;
-    if (!dict?.meanings?.length) return '';
+    const attribution = dict?.fromWiktionary
+      ? `<div class="hint-text">FreeDictionaryAPI.com · <a target="_blank" rel="noopener noreferrer" href="https://en.wiktionary.org/wiki/${encodeURIComponent(dict.fromWiktionary)}">Wiktionary</a> · CC BY-SA 4.0</div>`
+      : '';
+    if (!dict?.meanings?.length) return attribution;
+    const lemmas = dict.lemmas?.join(', ') || dict.lemma;
     return `
       <div class="result-section-card">
         <div class="result-section-heading violet">
           <span>Giải nghĩa &amp; Ví dụ</span>
-          ${dict.lemma ? `<span class="lemma-tag">từ gốc: ${escapeHtml(dict.lemma)}</span>` : ''}
+          ${lemmas ? `<span class="lemma-tag">từ gốc: ${escapeHtml(lemmas)}</span>` : ''}
         </div>
         ${dict.meanings
           .map((m, mIdx) => {
@@ -775,6 +826,7 @@
             `;
           })
           .join('')}
+        ${attribution}
       </div>
     `;
   }
@@ -877,7 +929,7 @@
         }
         <div class="result-primary">
           <div class="result-primary-label">${isWord ? 'Nghĩa chính' : 'Bản dịch tiếng Việt'}</div>
-          <div id="quickPrimaryText">${escapeHtml(res.translation || '')}</div>
+          <div id="quickPrimaryText">${escapeHtml(savedItem?.viMeaning || res.translation || '')}</div>
         </div>
         <div id="quickViDictSlot">${viDictHtml}</div>
         <div id="quickDictSlot">${dictHtml}</div>
@@ -889,68 +941,60 @@
 
     const saveBtn = document.getElementById('quickSaveBtn');
     const quickFolderSelect = document.getElementById('quickFolderSelect');
-    const quickFolderLabel = document.getElementById('quickFolderLabel');
-    const updateFolderLabel = () => {
-      if (quickFolderLabel) {
-        quickFolderLabel.textContent = lastQuickResult?.saved ? '📁 Đã lưu trong:' : '📁 Lưu vào:';
-      }
-    };
 
     if (quickFolderSelect) {
       quickFolderSelect.addEventListener('change', async () => {
-        if (!lastQuickResult) return;
-        lastQuickResult.targetFolderId = quickFolderSelect.value;
-        if (!lastQuickResult.saved) return;
+        const previous = res.targetFolderId;
+        res.targetFolderId = quickFolderSelect.value;
+        if (!res.saved) return;
+        quickFolderSelect.disabled = true;
         const resp = await sendMessage({
           type: 'UPDATE_VOCAB',
-          id: lastQuickResult.savedId,
-          patch: { folderId: quickFolderSelect.value }
+          id: res.savedId,
+          patch: { folderId: res.targetFolderId }
         });
+        quickFolderSelect.disabled = false;
         if (resp.ok) {
           vocabList = resp.vocabList;
           renderVocabList();
           rebuildFlashcardDeck(false);
+        } else {
+          quickFolderSelect.value = res.targetFolderId = previous;
         }
       });
     }
 
-    saveBtn.addEventListener('click', async () => {
-      if (!lastQuickResult) return;
-      saveBtn.disabled = true;
-      if (lastQuickResult.saved) {
-        const resp = await sendMessage({ type: 'REMOVE_VOCAB', id: lastQuickResult.savedId });
-        if (resp.ok) {
-          lastQuickResult.saved = false;
-          vocabList = resp.vocabList;
-          saveBtn.classList.remove('saved');
-          saveBtn.textContent = isWord ? '☆ Lưu từ' : '☆ Lưu câu';
-          updateFolderLabel();
-          renderVocabList();
-          rebuildFlashcardDeck(false);
-        }
-      } else {
-        const resp = await sendMessage({
-          type: 'SAVE_VOCAB',
-          item: buildQuickSavePayload(lastQuickResult)
-        });
-        if (resp.ok) {
-          lastQuickResult.saved = true;
-          lastQuickResult.savedId = resp.item?.id || lastQuickResult.savedId;
-          vocabList = resp.vocabList;
-          saveBtn.classList.add('saved');
-          saveBtn.textContent = '★ Đã lưu';
-          updateFolderLabel();
-          renderVocabList();
-          rebuildFlashcardDeck(false);
-        }
-      }
-      saveBtn.disabled = false;
+    async function saveEntry(term, pos) {
+      if (saveBtn.disabled || res.saving) return;
+      const remove = res.saved && !term;
+      res.saving = saveBtn.disabled = true;
+      if (quickFolderSelect) quickFolderSelect.disabled = true;
+      const label = saveBtn.textContent;
+      saveBtn.textContent = '…';
+      const resp = await sendMessage(remove
+        ? { type: 'REMOVE_VOCAB', id: res.savedId }
+        : { type: 'SAVE_VOCAB', item: buildQuickSavePayload(res, term, pos) });
+      res.saving = saveBtn.disabled = false;
+      if (quickFolderSelect) quickFolderSelect.disabled = false;
+      saveBtn.textContent = label;
+      if (!resp.ok) return;
+      vocabList = resp.vocabList;
+      if (resp.item) res.savedId = resp.item.id;
+      refreshAll();
+      if (resp.token) notify('Removed: ' + res.query.slice(0, 45), resp.token);
+    }
+
+    saveBtn.addEventListener('click', () => saveEntry());
+    document.getElementById('quickViDictSlot').addEventListener('click', (event) => {
+      const term = event.target.closest('.term-btn');
+      if (term) saveEntry(term.textContent, term.dataset.pos);
     });
   }
 
   async function runQuickLookup() {
     const text = quickInput.value.trim();
     if (!text) return;
+    lastQuickResult = null;
     const reqId = ++quickRequestId;
     quickLookupBtn.disabled = true;
     quickLookupBtn.textContent = 'Đang dịch...';
@@ -989,7 +1033,7 @@
         resp.viDict = dictResp.lemmaViDict;
         const viSlot = document.getElementById('quickViDictSlot');
         if (viSlot) viSlot.innerHTML = buildQuickViDictHtml(resp.viDict);
-        if (!resp.translation && dictResp.lemmaTranslation) {
+        if (!resp.saved && !resp.translation && dictResp.lemmaTranslation) {
           resp.translation = dictResp.lemmaTranslation;
           const primaryEl = document.getElementById('quickPrimaryText');
           if (primaryEl) primaryEl.textContent = resp.translation;
@@ -1013,7 +1057,10 @@
   });
 
   /* Flashcards */
+  let ratingPending = false;
+
   function rebuildFlashcardDeck(resetIndex = true) {
+    const currentId = fcDeck[fcIndex]?.id;
     fcDeck = vocabList.filter(
       (v) => matchesFolder(v, fcFolder) && (fcFilter === 'learning' ? !v.mastered : true)
     );
@@ -1024,6 +1071,7 @@
       fcIndex = Math.max(0, fcDeck.length - 1);
       fcFlipped = false;
     }
+    if (fcDeck[fcIndex]?.id !== currentId) fcFlipped = false;
     renderFlashcards();
   }
 
@@ -1093,42 +1141,55 @@
       renderFlashcards();
     });
 
-    bindSpeakButtons(fcCardEl, card.word, card.audioUk || card.audioUrl || '', card.audioUs || card.audioUrl || '', true);
+    bindSpeakButtons(fcCardEl, card.word, card.audioUk || '', card.audioUs || '', true);
 
-    document.getElementById('fcAgainBtn').addEventListener('click', async () => {
-      if (card.mastered) {
-        const resp = await sendMessage({
-          type: 'UPDATE_VOCAB',
-          id: card.id,
-          patch: { mastered: false }
-        });
-        if (resp.ok) vocabList = resp.vocabList;
-      }
-      fcFlipped = false;
-      fcIndex = (fcIndex + 1) % fcDeck.length;
-      renderVocabList();
-      renderFlashcards();
-    });
-
-    document.getElementById('fcMasteredBtn').addEventListener('click', async () => {
-      const resp = await sendMessage({
-        type: 'UPDATE_VOCAB',
-        id: card.id,
-        patch: { mastered: true }
-      });
-      if (resp.ok) {
-        vocabList = resp.vocabList;
-        renderVocabList();
-        if (fcFilter === 'learning') {
-          rebuildFlashcardDeck(false);
-        } else {
-          fcFlipped = false;
-          fcIndex = (fcIndex + 1) % fcDeck.length;
-          renderFlashcards();
-        }
-      }
-    });
+    document.getElementById('fcAgainBtn').addEventListener('click', () => rateCard(false));
+    document.getElementById('fcMasteredBtn').addEventListener('click', () => rateCard(true));
   }
+
+  async function rateCard(mastered) {
+    const card = fcDeck[fcIndex];
+    if (!card || ratingPending) return;
+    const deck = fcDeck;
+    if (card.mastered !== mastered) {
+      ratingPending = true;
+      const resp = await sendMessage({ type: 'UPDATE_VOCAB', id: card.id, patch: { mastered } });
+      ratingPending = false;
+      if (!resp.ok) return;
+      vocabList = resp.vocabList;
+      renderVocabList();
+      if (deck !== fcDeck || card !== fcDeck[fcIndex]) {
+        rebuildFlashcardDeck(false);
+        return;
+      }
+      fcDeck[fcIndex] = resp.item;
+    }
+
+    fcFlipped = false;
+    if (mastered && fcFilter === 'learning') {
+      fcDeck.splice(fcIndex, 1);
+      if (fcIndex >= fcDeck.length) fcIndex = 0;
+    } else {
+      fcIndex = (fcIndex + 1) % fcDeck.length;
+    }
+    renderFlashcards();
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (!document.getElementById('tab-flashcards').classList.contains('active') || !fcDeck.length ||
+        event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.isComposing ||
+        event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (![' ', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (event.key === ' ' && event.target.closest?.('button')) return;
+    event.preventDefault();
+    if (event.repeat || ratingPending) return;
+    if (event.key === ' ') {
+      fcFlipped = !fcFlipped;
+      renderFlashcards();
+    } else {
+      rateCard(event.key === 'ArrowRight');
+    }
+  });
 
   fcShuffleBtn.addEventListener('click', () => {
     for (let i = fcDeck.length - 1; i > 0; i--) {
@@ -1138,6 +1199,7 @@
     fcIndex = 0;
     fcFlipped = false;
     renderFlashcards();
+    flashcardStage.focus();
   });
 
   /* Settings */
@@ -1145,9 +1207,9 @@
     const resp = await sendMessage({ type: 'UPDATE_SETTINGS', settings: patch });
     if (resp.ok && resp.settings) {
       settings = resp.settings;
-      renderSettings();
-      renderDefaultFolderSelect();
     }
+    renderSettings();
+    renderDefaultFolderSelect();
   }
 
   function renderSettings() {
@@ -1166,9 +1228,9 @@
     if (currentHostname) {
       const isOff = disabledList.includes(currentHostname);
       currentDomainTitle.textContent = currentHostname;
-      currentDomainDesc.textContent = isOff
-        ? 'Tiện ích đang tắt trên trang này'
-        : 'Tiện ích đang hoạt động trên trang này';
+      currentDomainDesc.textContent = !settings.enabled
+        ? 'Disabled globally'
+        : isOff ? 'Tiện ích đang tắt trên trang này' : 'Tiện ích đang hoạt động trên trang này';
       toggleCurrentDomainBtn.disabled = false;
       toggleCurrentDomainBtn.textContent = isOff ? 'Bật lại trang này' : 'Tắt trên trang này';
     } else {
@@ -1214,6 +1276,7 @@
   fcFolderSelect.addEventListener('change', () => {
     fcFolder = fcFolderSelect.value;
     rebuildFlashcardDeck(true);
+    flashcardStage.focus();
   });
 
   document.querySelectorAll('input[name="triggerMode"]').forEach((radio) => {
@@ -1240,6 +1303,7 @@
       document.querySelectorAll('.tab-panel').forEach((p) => {
         p.classList.toggle('active', p.id === `tab-${target}`);
       });
+      if (target === 'flashcards') flashcardStage.focus();
     });
   });
 
@@ -1261,6 +1325,7 @@
       fcFilter = pill.getAttribute('data-fc-filter');
       document.querySelectorAll('.fc-pill').forEach((p) => p.classList.toggle('active', p === pill));
       rebuildFlashcardDeck(true);
+      flashcardStage.focus();
     });
   });
 

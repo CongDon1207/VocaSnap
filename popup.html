@@ -93,11 +93,19 @@
             <button type="button" id="fcShuffleBtn" class="mini-btn">Trộn thẻ</button>
           </div>
         </div>
-        <div id="flashcardStage" class="fc-stage"></div>
+        <div id="flashcardStage" class="fc-stage" tabindex="-1"></div>
+        <div class="fc-nav hint-text">Space · Flip &nbsp; ← Learning &nbsp; → Mastered</div>
       </section>
 
       <!-- Tab 4: Cài đặt -->
       <section id="tab-settings" class="tab-panel">
+        <div class="setting-card">
+          <div class="setting-title">Vocabulary backup</div>
+          <p class="setting-desc">JSON includes all folders, notes and progress. Restore adds missing entries and keeps existing ones.</p>
+          <button type="button" class="mini-btn primary" id="backupBtn">Backup JSON</button>
+          <button type="button" class="mini-btn" id="restoreBtn">Restore JSON</button>
+          <input type="file" id="backupFile" accept=".json,application/json" hidden />
+        </div>
         <div class="setting-card">
           <div class="setting-row">
             <div>
@@ -170,6 +178,7 @@
         </div>
       </section>
     </main>
+    <div id="notifications" role="status"></div>
   </div>
   <script src="shared/speech.js"></script>
   <script src="popup.js"></script>

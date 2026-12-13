@@ -1209,6 +1209,42 @@ body {
   line-height: 1.45;
 }
 
+.term-btn {
+  color: #3730a3;
+  background: #f5f7ff;
+  border-color: #e0e7ff;
+  margin: 0 4px 4px 0;
+}
+
+.term-btn:hover:not(:disabled) {
+  background: #e0e7ff;
+  border-color: #818cf8;
+}
+
+#notifications {
+  position: fixed;
+  inset: auto 12px 12px;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: #1e293b;
+  color: white;
+  overflow-wrap: anywhere;
+}
+
+.notice .mini-btn {
+  flex-shrink: 0;
+}
+
 .meaning-block {
   padding-top: 8px;
   margin-top: 8px;

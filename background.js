@@ -1,4 +1,4 @@
-importScripts('background-ipa.js', 'background-dict.js');
+importScripts('background-network.js', 'background-ipa.js', 'background-dict.js');
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -34,7 +34,8 @@ const MAX_CACHE_SIZE = 150;
 const lookupCache = new Map();
 const inflightDict = new Map();
 const pendingBaseMap = new Map();
-let cacheLoaded = false;
+const inflightSnippets = new Map();
+const activeTranslations = new Map();
 let cacheLoadPromise = null;
 let persistTimer = null;
 
@@ -61,7 +62,7 @@ function normalizeVocabId(text) {
 
 function splitIntoChunks(text, maxLen = 1400) {
   const trimmed = text.trim();
-  if (trimmed.length <= maxLen) return [trimmed];
+  if (trimmed.length <= maxLen) return [{ text: trimmed, separator: '' }];
 
   const chunks = [];
   let remaining = trimmed;
@@ -90,12 +91,14 @@ function splitIntoChunks(text, maxLen = 1400) {
       splitAt = spaceIdx > maxLen * 0.3 ? spaceIdx + 1 : maxLen;
     }
 
-    const piece = remaining.slice(0, splitAt).trim();
-    if (piece) chunks.push(piece);
-    remaining = remaining.slice(splitAt).trim();
+    const piece = remaining.slice(0, splitAt);
+    const tail = remaining.slice(splitAt);
+    const separator = piece.match(/\s*$/)[0] + tail.match(/^\s*/)[0];
+    chunks.push({ text: piece.trim(), separator });
+    remaining = tail.trimStart();
   }
 
-  if (remaining) chunks.push(remaining);
+  if (remaining) chunks.push({ text: remaining, separator: '' });
   return chunks;
 }
 
@@ -134,7 +137,7 @@ function parseViDict(rawDict) {
   return result;
 }
 
-async function translateViaGoogle(chunk, includeDict) {
+async function translateViaGoogle(chunk, includeDict, signal) {
   const params = new URLSearchParams({
     client: 'gtx',
     sl: 'auto',
@@ -145,11 +148,7 @@ async function translateViaGoogle(chunk, includeDict) {
   if (includeDict) params.append('dt', 'bd');
 
   const url = `https://translate.googleapis.com/translate_a/single?${params.toString()}`;
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    throw new Error(`Google Translate HTTP ${resp.status}`);
-  }
-  const data = await resp.json();
+  const data = await VocaSnapNetwork.json(url, 8000, signal);
   if (!Array.isArray(data) || !Array.isArray(data[0])) {
     throw new Error('Dữ liệu dịch không hợp lệ');
   }
@@ -160,42 +159,44 @@ async function translateViaGoogle(chunk, includeDict) {
     .normalize('NFC')
     .trim();
 
+  if (!translation) throw new Error('Empty translation.');
   const detectedLang = typeof data[2] === 'string' ? data[2] : 'en';
   const viDict = includeDict ? parseViDict(data[1]) : [];
 
   return { translation, detectedLang, viDict };
 }
 
-async function translateViaMyMemory(text) {
+async function translateViaMyMemory(text, signal) {
+  if (new TextEncoder().encode(text).length > 500) throw new Error('Text exceeds the fallback limit.');
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|vi`;
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    throw new Error(`MyMemory HTTP ${resp.status}`);
-  }
-  const data = await resp.json();
+  const data = await VocaSnapNetwork.json(url, 8000, signal);
   const translated = data?.responseData?.translatedText;
-  if (!translated || typeof translated !== 'string') {
-    throw new Error('Không thể dịch văn bản');
+  const quota = Number(data?.responseStatus) === 429 || String(data?.quotaFinished) === 'true' ||
+    /^(?:MYMEMORY WARNING|QUOTA EXCEEDED|DAILY LIMIT EXCEEDED)/i.test(String(translated).trim());
+  if (quota) VocaSnapNetwork.pause(url);
+  if (quota || Number(data?.responseStatus) !== 200 || typeof translated !== 'string' ||
+      !translated.trim() || /^QUERY LENGTH LIMIT/i.test(translated.trim())) {
+    throw new Error(quota ? 'Translation quota exceeded.' : 'Invalid fallback translation.');
   }
   return {
     translation: translated.normalize('NFC').trim(),
     detectedLang: 'en',
-    viDict: []
+    viDict: [],
+    fallback: true
   };
 }
 
-async function translateText(text) {
+async function translateText(text, signal) {
   const chunks = splitIntoChunks(text, 1400);
   const isSingleChunk = chunks.length === 1;
 
   try {
     const results = await Promise.all(
-      chunks.map((chunk) => translateViaGoogle(chunk, isSingleChunk))
+      chunks.map((chunk) => translateViaGoogle(chunk.text, isSingleChunk, signal))
     );
     const translation = results
-      .map((r) => r.translation)
-      .filter(Boolean)
-      .join('\n')
+      .map((r, i) => r.translation + chunks[i].separator)
+      .join('')
       .trim();
 
     return {
@@ -204,8 +205,9 @@ async function translateText(text) {
       viDict: isSingleChunk ? results[0]?.viDict || [] : []
     };
   } catch (err) {
-    if (text.trim().length <= 450) {
-      return await translateViaMyMemory(text.trim());
+    signal?.throwIfAborted();
+    if (new TextEncoder().encode(text.trim()).length <= 500) {
+      return translateViaMyMemory(text.trim(), signal);
     }
     throw err;
   }
@@ -289,58 +291,83 @@ async function handleDeleteFolder(id) {
   return { ok: true, folders: updatedFolders, vocabList: updatedVocab, settings: updatedSettings };
 }
 
-async function ensureCacheLoaded() {
-  if (cacheLoaded) return;
-  if (cacheLoadPromise) return cacheLoadPromise;
-  cacheLoadPromise = (async () => {
-    try {
-      if (chrome?.storage?.session) {
-        const stored = await chrome.storage.session.get(['lookupCacheEntries']);
-        const entries = stored?.lookupCacheEntries;
-        if (Array.isArray(entries)) {
-          for (const entry of entries) {
-            if (Array.isArray(entry) && typeof entry[0] === 'string' && !lookupCache.has(entry[0])) {
-              lookupCache.set(entry[0], entry[1]);
-            }
-          }
-        }
-      }
-    } catch {
-      // Ignore unavailable session storage
-    } finally {
-      cacheLoaded = true;
+const DAY = 86400000;
+const CACHE_KEY = 'vocaLookupV2';
+let persistWords = true;
+
+async function saveLocal(values) {
+  try {
+    await chrome.storage.local.set(values);
+  } catch (error) {
+    if (!/quota/i.test(error.message)) throw error;
+    // Reclaim the optional word cache before rejecting a vocabulary write.
+    persistWords = false;
+    await chrome.storage.local.set({ ...values, [CACHE_KEY]: [] });
+  }
+}
+
+function readCache(key) {
+  const item = lookupCache.get(key);
+  if (!item) return undefined;
+  if (item.expires && item.expires <= Date.now()) {
+    lookupCache.delete(key);
+    return undefined;
+  }
+  return item.value;
+}
+
+async function loadCacheArea(area) {
+  if (!area) return;
+  try {
+    const entries = (await area.get([CACHE_KEY]))[CACHE_KEY];
+    if (!Array.isArray(entries)) return;
+    for (const [key, item] of entries.slice(-MAX_CACHE_SIZE)) {
+      if (item && (!item.expires || item.expires > Date.now())) lookupCache.set(key, item);
     }
-  })();
+  } catch {
+    // Cache misses must not block lookups.
+  }
+}
+
+function ensureCacheLoaded() {
+  cacheLoadPromise ||= Promise.all([loadCacheArea(chrome.storage.local), loadCacheArea(chrome.storage.session)]);
   return cacheLoadPromise;
 }
 
 function scheduleCachePersist() {
-  if (!chrome?.storage?.session) return;
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    try {
-      chrome.storage.session
-        .set({ lookupCacheEntries: Array.from(lookupCache.entries()).slice(-MAX_CACHE_SIZE) })
-        .catch(() => {});
-    } catch {
-      // Ignore storage quota or shutdown errors
+    const words = [];
+    const session = [];
+    let budget = 512 * 1024;
+    for (const pair of [...lookupCache].reverse()) {
+      const [key, item] = pair;
+      if (readCache(key) === undefined) continue;
+      if (item.local) {
+        const size = new TextEncoder().encode(JSON.stringify(pair)).length;
+        if (size > budget) continue;
+        budget -= size;
+        words.push(pair);
+      } else {
+        session.push(pair);
+      }
     }
+    if (persistWords) chrome.storage.local.set({ [CACHE_KEY]: words.reverse() }).catch(() => {});
+    chrome.storage.session?.set({ [CACHE_KEY]: session.reverse() }).catch(() => {});
   }, 150);
 }
 
-function setCache(key, value) {
-  if (lookupCache.has(key)) {
-    lookupCache.delete(key);
-  } else if (lookupCache.size >= MAX_CACHE_SIZE) {
-    const oldestKey = lookupCache.keys().next().value;
-    lookupCache.delete(oldestKey);
-  }
-  lookupCache.set(key, value);
+function setCache(key, value, ttl = 0, local = false) {
+  lookupCache.delete(key);
+  if (lookupCache.size >= MAX_CACHE_SIZE) lookupCache.delete(lookupCache.keys().next().value);
+  lookupCache.set(key, { value, local, expires: ttl ? Date.now() + ttl : 0 });
   scheduleCachePersist();
 }
 
-function loadEnrichedDict(query) {
-  const key = query.toLowerCase();
+function loadEnrichedDict(query, local) {
+  const key = 'd:' + query;
+  const cached = readCache(key);
+  if (cached) return Promise.resolve(cached);
   const existing = inflightDict.get(key);
   if (existing) return existing;
 
@@ -348,6 +375,9 @@ function loadEnrichedDict(query) {
     const dict = await VocaSnapDict.fetchDictionary(query, mapPosToVi);
     if (dict?.meanings?.length) {
       await VocaSnapDict.enrichDictionaryWithVi(dict, translateViaGoogle, 2);
+    }
+    if (dict && !dict.partial) {
+      setCache(key, dict, dict.missing ? 600000 : 30 * DAY, local && !dict.missing);
     }
     return dict;
   })().finally(() => {
@@ -380,85 +410,53 @@ function parseQuery(rawText) {
   const strippedWord = stripEdgePunctuation(trimmedOriginal);
   const single = isSingleWord(strippedWord);
   const query = single ? strippedWord : trimmedOriginal;
-  const cacheKey = `${single ? 'w' : 's'}:${single ? query.toLowerCase() : query}`;
+  const cacheKey = `${single ? 'w' : 's'}:${query}`;
   return { single, query, cacheKey };
 }
 
-async function handleLookup(rawText) {
-  const parsed = parseQuery(rawText);
-  if (!parsed) return { ok: false, error: 'Văn bản trống.' };
-
-  await ensureCacheLoaded();
-  const { single, query, cacheKey } = parsed;
-
-  let baseResult = lookupCache.get(cacheKey);
-  if (!baseResult) {
-    const [transResult, dictResult] = await Promise.all([
-      translateText(query),
-      single ? loadEnrichedDict(query) : Promise.resolve(null)
-    ]);
-
-    if (single && transResult.viDict.length === 0 && dictResult?.lemma) {
-      const lemmaTrans = await translateViaGoogle(dictResult.lemma, true).catch(() => null);
-      if (lemmaTrans?.viDict?.length) {
-        transResult.viDict = lemmaTrans.viDict;
-        if (!transResult.translation) transResult.translation = lemmaTrans.translation;
-      }
-    }
-
-    baseResult = {
-      ok: true,
-      mode: single ? 'word' : 'sentence',
-      query,
-      translation: transResult.translation,
-      detectedLang: transResult.detectedLang,
-      viDict: transResult.viDict,
-      dictionary: dictResult
-    };
-    setCache(cacheKey, baseResult);
-  }
-
-  return attachVocabMeta(baseResult);
+async function handleLookup(rawText, local) {
+  const result = await handleLookupFast(rawText, local);
+  if (!result.dictPending) return result;
+  const extra = await handleLookupDict(result.query, !result.viDict.length);
+  result.dictionary = extra.dictionary;
+  if (!result.viDict.length && extra.lemmaViDict) result.viDict = extra.lemmaViDict;
+  result.dictPending = false;
+  return result;
 }
 
-async function handleLookupFast(rawText) {
+async function handleLookupFast(rawText, local, signal) {
   const parsed = parseQuery(rawText);
   if (!parsed) return { ok: false, error: 'Văn bản trống.' };
 
   await ensureCacheLoaded();
+  signal?.throwIfAborted();
   const { single, query, cacheKey } = parsed;
-
-  const cached = lookupCache.get(cacheKey);
-  if (cached) {
-    const res = await attachVocabMeta(cached);
-    return { ...res, dictPending: false };
-  }
-
-  // Fire dictionary + IPA + Vi-definition pipeline in parallel without awaiting it in Phase 1
-  if (single) void loadEnrichedDict(query).catch(() => null);
-
+  const cached = readCache(cacheKey);
+  const dictionary = single ? readCache('d:' + query) : null;
+  const pending = single && !dictionary ? loadEnrichedDict(query, local).catch(() => null) : null;
   const [transResult, meta] = await Promise.all([
-    translateText(query),
+    cached || translateText(query, signal),
     attachVocabMeta({ query })
   ]);
-
-  const baseResult = {
-    ok: true,
-    mode: single ? 'word' : 'sentence',
-    query,
-    translation: transResult.translation,
-    detectedLang: transResult.detectedLang,
-    viDict: transResult.viDict,
-    dictionary: null
-  };
-
-  if (single) {
-    pendingBaseMap.set(cacheKey, baseResult);
-    return { ...meta, ...baseResult, dictPending: true };
+  signal?.throwIfAborted();
+  if (!cached && !transResult.fallback) {
+    setCache(cacheKey, transResult, single ? 7 * DAY : 0, single && local);
   }
 
-  setCache(cacheKey, baseResult);
-  return { ...meta, ...baseResult, dictPending: false };
+  // Hand the dictionary promise to phase two, even if it finished first.
+  if (pending) {
+    if (pendingBaseMap.size >= MAX_CACHE_SIZE) pendingBaseMap.delete(pendingBaseMap.keys().next().value);
+    const entry = { dictionary: pending };
+    pendingBaseMap.set(cacheKey, entry);
+    setTimeout(() => {
+      if (pendingBaseMap.get(cacheKey) === entry) pendingBaseMap.delete(cacheKey);
+    }, 30000);
+  }
+  return {
+    ...meta, ...transResult, ok: true, mode: single ? 'word' : 'sentence',
+    dictionary: dictionary || null,
+    dictPending: Boolean(pending || (dictionary?.lemma && !transResult.viDict.length))
+  };
 }
 
 async function handleLookupDict(rawWord, needLemmaViDict = false) {
@@ -466,36 +464,28 @@ async function handleLookupDict(rawWord, needLemmaViDict = false) {
   if (!cleanWord) return { ok: false, error: 'Văn bản trống.' };
 
   await ensureCacheLoaded();
-  const cacheKey = `w:${cleanWord.toLowerCase()}`;
-  const cached = lookupCache.get(cacheKey);
-  if (cached && cached.dictionary !== undefined) {
-    return { ok: true, dictionary: cached.dictionary, lemmaViDict: null, lemmaTranslation: '' };
-  }
-
-  const dictResult = await loadEnrichedDict(cleanWord);
+  const cacheKey = `w:${cleanWord}`;
+  const pending = pendingBaseMap.get(cacheKey);
+  const dictResult = await (pending?.dictionary || loadEnrichedDict(cleanWord, false));
   let lemmaViDict = null;
   let lemmaTranslation = '';
 
   if (needLemmaViDict && dictResult?.lemma) {
-    const lemmaTrans = await translateViaGoogle(dictResult.lemma, true).catch(() => null);
+    const lemmaKey = 'w:' + dictResult.lemma;
+    const request = readCache(lemmaKey) || pending?.lemmaRequest || translateViaGoogle(dictResult.lemma, true).catch(() => null);
+    if (pending) pending.lemmaRequest = request;
+    const lemmaTrans = await request;
+    if (lemmaTrans && !readCache(lemmaKey)) setCache(lemmaKey, lemmaTrans, 7 * DAY);
     if (lemmaTrans?.viDict?.length) {
-      lemmaViDict = lemmaTrans.viDict;
+      const parts = dictResult.lemmaParts;
+      lemmaViDict = parts?.length
+        ? lemmaTrans.viDict.filter((group) => parts.includes(group.posEn?.toLowerCase()))
+        : lemmaTrans.viDict;
       lemmaTranslation = lemmaTrans.translation || '';
     }
   }
 
-  const pendingBase = pendingBaseMap.get(cacheKey);
-  if (pendingBase) {
-    pendingBaseMap.delete(cacheKey);
-    const fullEntry = {
-      ...pendingBase,
-      dictionary: dictResult,
-      ...(lemmaViDict && (!pendingBase.viDict || pendingBase.viDict.length === 0)
-        ? { viDict: lemmaViDict, translation: pendingBase.translation || lemmaTranslation }
-        : {})
-    };
-    setCache(cacheKey, fullEntry);
-  }
+  if (pending && pendingBaseMap.get(cacheKey) === pending) pendingBaseMap.delete(cacheKey);
 
   return { ok: true, dictionary: dictResult, lemmaViDict, lemmaTranslation };
 }
@@ -506,24 +496,96 @@ async function handleTranslateSnippet(rawText) {
 
   await ensureCacheLoaded();
   const cacheKey = `ctx:${clean}`;
-  const cached = lookupCache.get(cacheKey);
+  const cached = readCache(cacheKey);
   if (typeof cached === 'string') {
     return { ok: true, translation: cached };
   }
 
-  let res;
-  try {
-    res = await translateViaGoogle(clean, false);
-  } catch (err) {
-    if (clean.length <= 450) {
-      res = await translateViaMyMemory(clean);
-    } else {
-      throw err;
-    }
+  if (!inflightSnippets.has(cacheKey)) {
+    const request = translateViaGoogle(clean, false)
+      .catch((err) => {
+        if (new TextEncoder().encode(clean).length > 500) throw err;
+        return translateViaMyMemory(clean);
+      })
+      .finally(() => inflightSnippets.delete(cacheKey));
+    inflightSnippets.set(cacheKey, request);
   }
-
-  setCache(cacheKey, res.translation);
+  const res = await inflightSnippets.get(cacheKey);
+  if (!res.fallback) setCache(cacheKey, res.translation);
   return { ok: true, translation: res.translation };
+}
+
+function lookupFields(item, extra, context) {
+  const dict = extra?.dictionary || item.dictionary;
+  const groups = item.viDict?.length ? item.viDict : extra?.lemmaViDict || [];
+  const meaning = item.selectedPos
+    ? dict?.meanings?.find((m) => m.partOfSpeechVi === item.selectedPos)
+    : dict?.meanings?.[0];
+  const definition = meaning?.definitions?.[0];
+  return {
+    ...item,
+    phonetic: dict?.phonetic,
+    phoneticUk: dict?.phoneticUk,
+    phoneticUs: dict?.phoneticUs,
+    audioUrl: dict?.audioUrl,
+    audioUk: dict?.audioUk,
+    audioUs: dict?.audioUs,
+    partOfSpeech: item.selectedPos || meaning?.partOfSpeechVi || groups[0]?.pos,
+    viMeaning: item.viMeaning || extra?.lemmaTranslation,
+    viExtra: groups.flatMap((g) => g.terms.slice(0, 3)).slice(0, 8),
+    enDefinition: definition?.definition,
+    viDefinition: definition?.definitionVi,
+    example: definition?.example,
+    exampleVi: definition?.exampleVi,
+    contextTranslation: item.contextTranslation || context?.translation
+  };
+}
+
+const pendingSaves = new Map();
+
+async function saveWithDetails(item) {
+  const pending = item?.fromLookup && (item.dictPending || item.contextPending);
+  const token = Symbol();
+  const initial = await inStorageOrder(async () => {
+    const saved = await handleSaveVocab(item?.fromLookup ? lookupFields(item) : item);
+    if (saved.ok) {
+      pendingSaves.delete(saved.item.id);
+      if (pending) pendingSaves.set(saved.item.id, token);
+    }
+    return saved;
+  });
+  if (!initial.ok || !pending) return initial;
+
+  const { id } = initial.item;
+  try {
+    // Network I/O never holds the storage queue.
+    const [extra, context] = await Promise.all([
+      item.dictPending ? handleLookupDict(item.word, !item.viDict?.length).catch(() => null) : null,
+      item.contextPending ? handleTranslateSnippet(item.contextSentence).catch(() => null) : null
+    ]);
+    const details = lookupFields(item, extra, context);
+    return await inStorageOrder(async () => {
+      const vocabList = await getVocabList();
+      const current = vocabList.find((v) => v.id === id);
+      if (!current) return { ok: false, error: 'Entry was removed.' };
+      if (pendingSaves.get(id) === token) {
+        for (const field of [
+          'phonetic', 'phoneticUk', 'phoneticUs', 'audioUk', 'audioUs', 'partOfSpeech',
+          'enDefinition', 'viDefinition', 'example', 'exampleVi', 'viMeaning'
+        ]) {
+          if (!current[field] && details[field]) current[field] = details[field];
+        }
+        if (!current.viExtra.length) current.viExtra = details.viExtra;
+        if (current.contextSentence === item.contextSentence && details.contextTranslation) {
+          current.contextTranslation ||= details.contextTranslation;
+        }
+        await saveLocal({ vocabList });
+      }
+      return { ok: true, item: current, vocabList };
+    });
+  } finally {
+    if (pendingSaves.get(id) === token) pendingSaves.delete(id);
+  }
 }
 
 async function handleSaveVocab(item) {
@@ -536,6 +598,10 @@ async function handleSaveVocab(item) {
   const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
   const existingIndex = vocabList.findIndex((v) => v.id === id);
   const prev = existingIndex >= 0 ? vocabList[existingIndex] : null;
+  const previousMeaning = item.selectedPos && item.selectedPos !== prev?.partOfSpeech ? null : prev;
+  const contextSentence = (prev?.contextSentence || item.contextSentence || '').trim();
+  const contextTranslation = prev?.contextTranslation ||
+    (contextSentence === item.contextSentence ? item.contextTranslation : '');
 
   let folderId;
   if (typeof item.folderId === 'string') {
@@ -557,17 +623,17 @@ async function handleSaveVocab(item) {
     partOfSpeech: item.partOfSpeech || prev?.partOfSpeech || '',
     viMeaning: (item.viMeaning || prev?.viMeaning || '').trim(),
     viExtra: Array.isArray(item.viExtra) ? item.viExtra : prev?.viExtra || [],
-    enDefinition: item.enDefinition || prev?.enDefinition || '',
-    viDefinition: item.viDefinition || prev?.viDefinition || '',
-    example: item.example || prev?.example || '',
-    exampleVi: item.exampleVi || prev?.exampleVi || '',
+    enDefinition: item.enDefinition || previousMeaning?.enDefinition || '',
+    viDefinition: item.viDefinition || previousMeaning?.viDefinition || '',
+    example: item.example || previousMeaning?.example || '',
+    exampleVi: item.exampleVi || previousMeaning?.exampleVi || '',
     audioUrl: item.audioUrl || prev?.audioUrl || '',
     audioUk: item.audioUk || prev?.audioUk || '',
     audioUs: item.audioUs || prev?.audioUs || '',
-    sourceUrl: item.sourceUrl || prev?.sourceUrl || '',
-    sourceTitle: item.sourceTitle || prev?.sourceTitle || '',
-    contextSentence: (typeof item.contextSentence === 'string' ? item.contextSentence : prev?.contextSentence || '').trim(),
-    contextTranslation: (typeof item.contextTranslation === 'string' ? item.contextTranslation : prev?.contextTranslation || '').trim(),
+    sourceUrl: prev?.sourceUrl || item.sourceUrl || '',
+    sourceTitle: prev?.sourceTitle || item.sourceTitle || '',
+    contextSentence,
+    contextTranslation: (contextTranslation || '').trim(),
     note: typeof item.note === 'string' ? item.note : prev?.note || '',
     mastered: typeof item.mastered === 'boolean' ? item.mastered : prev?.mastered || false,
     folderId,
@@ -576,17 +642,38 @@ async function handleSaveVocab(item) {
 
   const filtered = vocabList.filter((v) => v.id !== id);
   const updated = [entry, ...filtered];
-  await chrome.storage.local.set({ vocabList: updated });
+  await saveLocal({ vocabList: updated });
 
   return { ok: true, item: entry, vocabList: updated };
 }
 
-async function handleRemoveVocab(id) {
-  if (!id) return { ok: false, error: 'Thiếu ID từ vựng.' };
+const pendingUndo = new Map();
+
+async function handleRemoveVocab(id, clearAll = false) {
+  if (!clearAll && !id) return { ok: false, error: 'Missing vocabulary ID.' };
   const vocabList = await getVocabList();
-  const updated = vocabList.filter((v) => v.id !== id);
+  const index = clearAll ? 0 : vocabList.findIndex((v) => v.id === id);
+  if (index < 0) return { ok: true, vocabList };
+  const updated = vocabList.slice();
+  const removed = updated.splice(index, clearAll ? updated.length : 1);
   await chrome.storage.local.set({ vocabList: updated });
-  return { ok: true, vocabList: updated };
+  const token = crypto.randomUUID();
+  for (const item of removed) pendingSaves.delete(item.id);
+  pendingUndo.set(token, { removed, index });
+  setTimeout(() => pendingUndo.delete(token), 6000);
+  return { ok: true, vocabList: updated, token };
+}
+
+async function undoRemove(snapshot) {
+  if (!snapshot) return { ok: false, error: 'Undo expired.' };
+  const [vocabList, folders] = await Promise.all([getVocabList(), getFolders()]);
+  const ids = new Set(vocabList.map((v) => v.id));
+  const restored = snapshot.removed
+    .filter((v) => !ids.has(v.id))
+    .map((v) => ({ ...v, folderId: resolveFolderId(v.folderId, folders) }));
+  vocabList.splice(snapshot.index, 0, ...restored);
+  await saveLocal({ vocabList });
+  return { ok: true, vocabList, folders };
 }
 
 async function handleUpdateVocab(id, patch) {
@@ -610,8 +697,72 @@ async function handleUpdateVocab(id, patch) {
     return { ok: false, error: 'Không tìm thấy từ vựng.' };
   }
 
-  await chrome.storage.local.set({ vocabList: updated });
+  await saveLocal({ vocabList: updated });
   return { ok: true, item: updatedItem, vocabList: updated };
+}
+
+function validateBackup(backup) {
+  const invalid = () => { throw new Error('Invalid VocaSnap backup. No data was imported.'); };
+  if (backup?.format !== 'VocaSnap' || backup.version !== 1 ||
+      !Array.isArray(backup.vocabList) || !Array.isArray(backup.folders)) invalid();
+
+  const folderIds = new Set();
+  for (const folder of backup.folders) {
+    if (typeof folder?.id !== 'string' || !folder.id || folderIds.has(folder.id) ||
+        typeof folder.name !== 'string' || !cleanFolderName(folder.name) ||
+        !Number.isFinite(folder.createdAt)) invalid();
+    folderIds.add(folder.id);
+  }
+  const stringFields = [
+    'id', 'word', 'phonetic', 'phoneticUk', 'phoneticUs', 'partOfSpeech', 'viMeaning',
+    'enDefinition', 'viDefinition', 'example', 'exampleVi', 'sourceUrl', 'sourceTitle',
+    'contextSentence', 'contextTranslation', 'note', 'folderId', 'audioUrl', 'audioUk', 'audioUs'
+  ];
+  return backup.vocabList.map((entry) => {
+    if (typeof entry?.word !== 'string' || !entry.word.trim() ||
+        entry.id !== normalizeVocabId(entry.word) || typeof entry.viMeaning !== 'string' ||
+        typeof entry.mastered !== 'boolean' || typeof entry.isWord !== 'boolean' ||
+        !Number.isFinite(entry.createdAt) || !Array.isArray(entry.viExtra) ||
+        !entry.viExtra.every((v) => typeof v === 'string') ||
+        (entry.folderId && !folderIds.has(entry.folderId))) invalid();
+    const { mastered, isWord, createdAt, viExtra } = entry;
+    const item = { mastered, isWord, createdAt, viExtra };
+    for (const field of stringFields) {
+      if (entry[field] !== undefined && typeof entry[field] !== 'string') invalid();
+      item[field] = entry[field] || '';
+    }
+    for (const field of ['audioUrl', 'audioUk', 'audioUs']) {
+      if (item[field] && !/^https:\/\/api\.dictionaryapi\.dev\//i.test(item[field])) item[field] = '';
+    }
+    return item;
+  });
+}
+
+async function importBackup(backup) {
+  const entries = validateBackup(backup);
+  const [vocabList, folders] = await Promise.all([getVocabList(), getFolders()]);
+  const byName = new Map(folders.map((f) => [f.name.toLowerCase(), f]));
+  const folderIds = new Map();
+  for (const source of backup.folders) {
+    const name = cleanFolderName(source.name);
+    let target = byName.get(name.toLowerCase());
+    if (!target) {
+      target = { id: generateFolderId(), name, createdAt: source.createdAt };
+      folders.push(target);
+      byName.set(name.toLowerCase(), target);
+    }
+    folderIds.set(source.id, target.id);
+  }
+  const ids = new Set(vocabList.map((v) => v.id));
+  const before = vocabList.length;
+  for (const item of entries) {
+    if (ids.has(item.id)) continue;
+    ids.add(item.id);
+    item.folderId = folderIds.get(item.folderId) || '';
+    vocabList.push(item);
+  }
+  await saveLocal({ vocabList, folders });
+  return { ok: true, vocabList, folders, added: vocabList.length - before };
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -640,6 +791,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   chrome.tabs.sendMessage(
     tab.id,
     { type: 'CONTEXT_LOOKUP', text: info.selectionText },
+    { frameId: info.frameId ?? 0 },
     () => {
       // Ignore errors on restricted pages such as chrome:// or Chrome Web Store
       void chrome.runtime.lastError;
@@ -647,18 +799,47 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   );
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  (async () => {
+// Keep writes and vocabulary snapshots in order across tabs and popup lifetimes.
+const orderedStorageMessages = new Set([
+  'REMOVE_VOCAB', 'UPDATE_VOCAB', 'CLEAR_VOCAB', 'UNDO_REMOVE',
+  'CREATE_FOLDER', 'RENAME_FOLDER', 'DELETE_FOLDER', 'UPDATE_SETTINGS',
+  'GET_VOCAB', 'GET_FOLDERS', 'IMPORT_BACKUP'
+]);
+let storageQueue = Promise.resolve();
+
+const activeSaves = new Set();
+
+function inStorageOrder(task) {
+  const result = storageQueue.then(task, task);
+  storageQueue = result.catch(() => {});
+  return result;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const local = !sender.tab?.incognito && !chrome.extension?.inIncognitoContext;
+  // Claim the snapshot before waiting for any earlier write.
+  const snapshot = message?.type === 'UNDO_REMOVE' ? pendingUndo.get(message.token) : null;
+  if (snapshot) pendingUndo.delete(message.token);
+  const dispatch = async () => {
     try {
       switch (message?.type) {
         case 'LOOKUP': {
-          const result = await handleLookup(message.text);
+          const result = await handleLookup(message.text, local);
           sendResponse(result);
           break;
         }
         case 'LOOKUP_FAST': {
-          const result = await handleLookupFast(message.text);
-          sendResponse(result);
+          const client = sender.documentId;
+          const controller = new AbortController();
+          if (client) {
+            activeTranslations.get(client)?.abort();
+            activeTranslations.set(client, controller);
+          }
+          try {
+            sendResponse(await handleLookupFast(message.text, local, controller.signal));
+          } finally {
+            if (activeTranslations.get(client) === controller) activeTranslations.delete(client);
+          }
           break;
         }
         case 'LOOKUP_DICT': {
@@ -683,8 +864,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           break;
         }
         case 'SAVE_VOCAB': {
-          const result = await handleSaveVocab(message.item);
-          sendResponse(result);
+          const job = saveWithDetails(message.item);
+          activeSaves.add(job);
+          try {
+            sendResponse(await job);
+          } finally {
+            activeSaves.delete(job);
+          }
           break;
         }
         case 'REMOVE_VOCAB': {
@@ -720,8 +906,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           break;
         }
         case 'CLEAR_VOCAB': {
-          await chrome.storage.local.set({ vocabList: [] });
-          sendResponse({ ok: true, vocabList: [] });
+          sendResponse(await handleRemoveVocab(null, true));
+          break;
+        }
+        case 'UNDO_REMOVE': {
+          sendResponse(await undoRemove(snapshot));
+          break;
+        }
+        case 'EXPORT_BACKUP': {
+          await Promise.allSettled([...activeSaves]);
+          const { vocabList = [], folders = [] } = await inStorageOrder(() => getStorageData(['vocabList', 'folders']));
+          sendResponse({ ok: true, backup: { format: 'VocaSnap', version: 1, vocabList, folders } });
+          break;
+        }
+        case 'IMPORT_BACKUP': {
+          sendResponse(await importBackup(message.backup));
           break;
         }
         case 'GET_SETTINGS': {
@@ -745,7 +944,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         error: err?.message || 'Đã xảy ra lỗi khi kết nối dịch vụ.'
       });
     }
-  })();
+  };
+
+  if (orderedStorageMessages.has(message?.type)) {
+    void inStorageOrder(dispatch);
+  } else {
+    void dispatch();
+  }
 
   return true;
 });
