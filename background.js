@@ -3,6 +3,7 @@ importScripts('background-network.js', 'background-ipa.js', 'background-dict.js'
 const DEFAULT_SETTINGS = {
   enabled: true,
   triggerMode: 'auto',
+  cardMode: 'full',
   disabledDomains: [],
   defaultFolderId: '',
   contextTranslation: true
@@ -398,6 +399,7 @@ async function attachVocabMeta(baseResult) {
     saved: Boolean(existing),
     savedId: existing ? existing.id : targetId,
     savedViMeaning: existing ? existing.viMeaning : '',
+    savedNote: existing?.note || '',
     savedFolderId: existing ? resolveFolderId(existing.folderId, folders) : '',
     defaultFolderId: resolveFolderId(settings.defaultFolderId, folders),
     folders

@@ -3,6 +3,7 @@
   let settings = {
     enabled: true,
     triggerMode: 'auto',
+    cardMode: 'full',
     disabledDomains: [],
     defaultFolderId: '',
     contextTranslation: true
@@ -38,6 +39,7 @@
   const flashcardStage = document.getElementById('flashcardStage');
 
   const settingEnabled = document.getElementById('settingEnabled');
+  const settingCardMode = document.getElementById('settingCardMode');
   const currentDomainTitle = document.getElementById('currentDomainTitle');
   const currentDomainDesc = document.getElementById('currentDomainDesc');
   const toggleCurrentDomainBtn = document.getElementById('toggleCurrentDomainBtn');
@@ -1215,6 +1217,7 @@
   function renderSettings() {
     masterToggle.checked = Boolean(settings.enabled);
     settingEnabled.checked = Boolean(settings.enabled);
+    settingCardMode.value = settings.cardMode === 'compact' ? 'compact' : 'full';
     if (settingContextTranslation) {
       settingContextTranslation.checked = settings.contextTranslation !== false;
     }
@@ -1266,6 +1269,7 @@
 
   masterToggle.addEventListener('change', () => saveSettings({ enabled: masterToggle.checked }));
   settingEnabled.addEventListener('change', () => saveSettings({ enabled: settingEnabled.checked }));
+  settingCardMode.addEventListener('change', () => saveSettings({ cardMode: settingCardMode.value }));
   if (settingContextTranslation) {
     settingContextTranslation.addEventListener('change', () =>
       saveSettings({ contextTranslation: settingContextTranslation.checked })

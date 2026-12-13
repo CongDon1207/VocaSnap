@@ -100,6 +100,17 @@
       <!-- Tab 4: Cài đặt -->
       <section id="tab-settings" class="tab-panel">
         <div class="setting-card">
+          <div class="setting-row">
+            <label class="setting-title" for="settingCardMode">Khung tra từ mặc định</label>
+            <select id="settingCardMode" class="folder-select">
+              <option value="full">Đầy đủ</option>
+              <option value="compact">Thu gọn</option>
+            </select>
+          </div>
+          <p class="setting-desc">Alt + S lưu từ · Alt + P phát âm · Alt + C chép nghĩa</p>
+          <div class="setting-desc">Alt + ← / → chuyển giữa các từ vừa tra. Esc để đóng.</div>
+        </div>
+        <div class="setting-card">
           <div class="setting-title">Vocabulary backup</div>
           <p class="setting-desc">JSON includes all folders, notes and progress. Restore adds missing entries and keeps existing ones.</p>
           <button type="button" class="mini-btn primary" id="backupBtn">Backup JSON</button>

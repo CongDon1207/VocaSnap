@@ -25,6 +25,14 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
   - Hỗ trợ bôi đen -> chuột phải -> **Tra từ / Dịch tiếng Việt** trên mọi đoạn văn bản.
   - Tuỳ chọn tự động hiện khung dịch hoặc hiện nút nhỏ để bấm, và tắt riêng theo từng trang web.
 
+## VocaSnap 1.2.0
+
+- Word cards follow the system color scheme. Choose full view (default) or compact view in Settings. Expand a compact card to see the context, definitions, examples and synonyms.
+- Drag the top bar to move the card. Pin it to keep it open while selecting other words on the page.
+- Click an English word in the context, a definition or an example to look it up. Use the arrows to return to the previous tab and scroll position. The card keeps up to 15 lookups until closed.
+- Copy the word, meaning, context or an example, or listen to the English context. Saving a note on a new entry also saves the entry.
+- While the card is open and you are outside an input, use Alt+S to save, Alt+P for US pronunciation, Alt+C to copy the translation, Alt+Left/Right to navigate and Escape to close.
+
 ## VocaSnap 1.1.2
 
 - Word lookups combine definitions, examples and synonyms by part of speech. Verified base forms are shown separately from the selected word and its pronunciation.
@@ -61,6 +69,8 @@ Tiện ích Google Chrome (Manifest V3) giúp bạn tra từ điển Anh - Việ
 - `background-dict.js` — Module tra cứu từ điển, dịch giải nghĩa/ví dụ và tải audio phát âm UK/US
 - `shared/speech.js` — Tiện ích phát âm UK/US, phân loại màu từ loại và xử lý hiển thị IPA dùng chung
 - `content-styles.js` — Bộ CSS giao diện thẻ nổi Shadow DOM
+- `content-panel.js` — Floating card controls, positioning, shortcuts and navigation history
+- `content-details.js` — Dictionary tabs and on-demand translations
 - `content.js` — Script hiển thị khung tra cứu bằng Shadow DOM trên trang web
 - `popup.html`, `popup.css`, `popup.js` — Giao diện sổ từ vựng, tra nhanh, flashcard và cài đặt
 - `icons/` — Bộ icon 16x16, 48x48, 128x128

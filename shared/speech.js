@@ -5,6 +5,7 @@
   let activeBtn = null;
 
   function clearActiveState() {
+    if (!activeAudio && !activeBtn) return;
     if (activeAudio) {
       try {
         activeAudio.pause();
