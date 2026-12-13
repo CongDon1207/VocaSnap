@@ -3,8 +3,10 @@
 
   let activeAudio = null;
   let activeBtn = null;
+  let playbackId = 0;
 
   function clearActiveState() {
+    playbackId++;
     if (!activeAudio && !activeBtn) return;
     if (activeAudio) {
       try {
@@ -75,6 +77,7 @@
 
     clearActiveState();
 
+    const requestId = playbackId;
     const currentBtn = buttonEl || null;
     if (currentBtn) {
       currentBtn.classList.add('is-speaking');
@@ -82,6 +85,7 @@
     }
 
     const done = () => {
+      if (requestId !== playbackId) return;
       if (activeBtn === currentBtn && currentBtn) {
         currentBtn.classList.remove('is-speaking');
         activeBtn = null;
@@ -98,8 +102,8 @@
           audioUrl: audioUrl || ''
         });
 
-        // Only play if this button/request was not superseded by another click
-        if (currentBtn && activeBtn !== currentBtn) return;
+        // Repeated clicks on the same button still represent different requests.
+        if (requestId !== playbackId) return;
 
         if (resp?.ok && resp.dataUrl) {
           const audio = new Audio(resp.dataUrl);
@@ -127,7 +131,7 @@
       }
     }
 
-    speakWithSynthesis(cleanText, accent, done);
+    if (requestId === playbackId) speakWithSynthesis(cleanText, accent, done);
   }
 
   function getPosClass(posEn, posVi) {

@@ -94,6 +94,10 @@ window.__VOCASNAP_STYLES__ = `
   .vs-expand { margin-left: auto; color: var(--accent); flex: none; padding: 5px 2px 5px 6px; }
   .vs-expand[aria-expanded=true] svg { transform: rotate(180deg); }
   .vs-note-row { margin: 7px 0; }
+  .vs-meanings { width: 100%; padding: 5px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 7px; }
+  .meaning-choice:not(:empty) { background: var(--wash); padding: 10px; border-radius: 9px; margin: 6px 0; }
+  .meaning-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .meaning-actions .primary { background: #5944d7; color: white; }
   .vocasnap-feedback:not(:empty) { color: var(--gold); padding: 6px; }
   .vocasnap-feedback button, a { color: var(--accent); }
   .vocasnap-context-box { margin-top: 8px; background: var(--cream); border-radius: 11px; padding: 7px 12px 10px; }

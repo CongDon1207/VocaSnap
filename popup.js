@@ -69,7 +69,7 @@
     if (token) {
       const undo = document.createElement('button');
       undo.className = 'mini-btn';
-      undo.textContent = 'Undo';
+      undo.textContent = 'Hoàn tác';
       undo.addEventListener('click', async () => {
         undo.disabled = true;
         const resp = await sendMessage({ type: 'UNDO_REMOVE', token });
@@ -97,7 +97,7 @@
       });
     }).then((resp) => {
       if (!resp.ok && !['FETCH_AUDIO', 'LOOKUP_FAST', 'LOOKUP_DICT', 'TRANSLATE_BATCH'].includes(payload.type)) {
-        notify(resp.error || 'Could not save changes.');
+        notify(resp.error || 'Không thể lưu thay đổi.');
       }
       return resp;
     });
@@ -387,6 +387,28 @@
     if (lastQuickResult?.ok) renderQuickResult(lastQuickResult);
   }
 
+  // A quick save can finish before its pronunciation or examples arrive.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const next = changes.vocabList?.newValue;
+    if (area !== 'local' || !Array.isArray(next) || next.length !== vocabList.length) return;
+    const details = ['phonetic', 'phoneticUk', 'phoneticUs', 'audioUk', 'audioUs',
+      'partOfSpeech', 'enDefinition', 'viDefinition', 'example', 'exampleVi', 'contextTranslation'];
+    let changed = false;
+    for (let i = 0; i < next.length; i++) {
+      const card = vocabList[i];
+      if (next[i].id !== card.id || next[i].viMeaning !== card.viMeaning) continue;
+      for (const field of details) {
+        if (!card[field] && next[i][field]) {
+          card[field] = next[i][field];
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return;
+    if (!vocabListContainer.querySelector('input:focus, .vocab-vi-input')) renderVocabList();
+    renderFlashcards();
+  });
+
   function highlightWordHtml(sentence, word, markClass = 'ctx-mark') {
     const safeSentence = escapeHtml(sentence || '');
     const cleanWord = String(word || '').trim();
@@ -496,9 +518,10 @@
       })
       .join('');
 
+    const byId = new Map(items.map((item) => [item.id, item]));
     vocabListContainer.querySelectorAll('.vocab-card').forEach((card) => {
       const id = card.getAttribute('data-id');
-      const item = vocabList.find((v) => v.id === id);
+      const item = byId.get(id);
       if (!item) return;
 
       bindSpeakButtons(card, item.word, item.audioUk || '', item.audioUs || '');
@@ -521,7 +544,7 @@
         if (resp.ok) {
           vocabList = resp.vocabList;
           refreshAll();
-          if (resp.token) notify('Removed: ' + item.word.slice(0, 45), resp.token);
+          if (resp.token) notify('Đã xóa “' + item.word.slice(0, 45) + '”.', resp.token);
         }
       });
 
@@ -538,16 +561,19 @@
           const saveViBtn = viRow.querySelector('.btn-save-vi');
 
           const commitVi = async () => {
+            if (saveViBtn.disabled) return;
             const nextVal = viInput.value.trim();
             if (!nextVal) {
               renderVocabList();
               return;
             }
+            saveViBtn.disabled = true;
             const resp = await sendMessage({
               type: 'UPDATE_VOCAB',
               id,
               patch: { viMeaning: nextVal }
             });
+            saveViBtn.disabled = false;
             if (resp.ok) {
               vocabList = resp.vocabList;
               refreshAll();
@@ -556,6 +582,7 @@
 
           saveViBtn.addEventListener('click', commitVi);
           viInput.addEventListener('keydown', (e) => {
+            if (e.isComposing) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               commitVi();
@@ -710,7 +737,7 @@
     try {
       backup = JSON.parse(await file.text());
     } catch {
-      notify('Cannot read this JSON file.');
+      notify('Không đọc được tệp JSON này.');
       return;
     }
     const resp = await sendMessage({ type: 'IMPORT_BACKUP', backup });
@@ -718,7 +745,7 @@
     vocabList = resp.vocabList;
     folders = resp.folders;
     refreshAll();
-    notify(`Added ${resp.added} entries. Skipped ${backup.vocabList.length - resp.added} duplicates.`);
+    notify(`Đã thêm ${resp.added} mục. Bỏ qua ${backup.vocabList.length - resp.added} mục trùng.`);
   });
 
   clearAllBtn.addEventListener('click', async () => {
@@ -728,17 +755,19 @@
     if (resp.ok) {
       vocabList = [];
       refreshAll({ resetDeck: true });
-      notify('Vocabulary cleared.', resp.token);
+      notify('Đã xóa toàn bộ từ vựng.', resp.token);
     }
   });
 
   /* Quick Lookup */
-  function buildQuickSavePayload(res, term, pos) {
+  function buildQuickSavePayload(res, term, pos, replace) {
     return {
       fromLookup: true,
       word: res.query,
       isWord: res.mode === 'word',
       viMeaning: term || res.translation,
+      replaceId: replace?.id,
+      previousMeaning: replace?.viMeaning,
       selectedPos: pos,
       viDict: res.viDict,
       dictionary: res.dictionary,
@@ -771,7 +800,7 @@
               <div class="vidict-row">
                 <span class="pos-badge ${posClassOf(g.posEn, g.pos)}">${escapeHtml(g.pos || g.posEn)}</span>
                 <span class="vidict-terms">${g.terms.map((term) =>
-                  `<button type="button" class="mini-btn term-btn" title="Save this meaning" data-pos="${escapeHtml(g.pos)}">${escapeHtml(term)}</button>`
+                  `<button type="button" class="mini-btn term-btn" title="Lưu nghĩa này" data-pos="${escapeHtml(g.pos)}">${escapeHtml(term)}</button>`
                 ).join('')}</span>
               </div>
             `
@@ -894,7 +923,9 @@
       delete res.folders;
     }
     // Keep save state & folder in sync with the latest vocab list
-    const savedItem = vocabList.find((v) => v.id === res.savedId);
+    const saved = VocaSnapMeanings.entries(vocabList, res.query);
+    const savedItem = saved.find((v) => v.id === res.savedId) || saved[0];
+    if (savedItem) res.savedId = savedItem.id;
     res.saved = Boolean(savedItem);
     if (res.targetFolderId === undefined) res.targetFolderId = res.defaultFolderId || '';
     if (savedItem) res.targetFolderId = folderIdOf(savedItem);
@@ -933,6 +964,8 @@
           <div class="result-primary-label">${isWord ? 'Nghĩa chính' : 'Bản dịch tiếng Việt'}</div>
           <div id="quickPrimaryText">${escapeHtml(savedItem?.viMeaning || res.translation || '')}</div>
         </div>
+        <div id="quickMeanings"></div>
+        <div id="quickChoice" class="meaning-choice"></div>
         <div id="quickViDictSlot">${viDictHtml}</div>
         <div id="quickDictSlot">${dictHtml}</div>
       </div>
@@ -943,6 +976,12 @@
 
     const saveBtn = document.getElementById('quickSaveBtn');
     const quickFolderSelect = document.getElementById('quickFolderSelect');
+    function selectMeaning(id) {
+      res.savedId = id;
+      renderQuickResult(res);
+    }
+    const picker = VocaSnapMeanings.picker(saved, res.savedId, selectMeaning);
+    if (picker) document.getElementById('quickMeanings').append(picker);
 
     if (quickFolderSelect) {
       quickFolderSelect.addEventListener('change', async () => {
@@ -966,30 +1005,37 @@
       });
     }
 
-    async function saveEntry(term, pos) {
+    async function saveEntry(term, pos, replace) {
       if (saveBtn.disabled || res.saving) return;
       const remove = res.saved && !term;
       res.saving = saveBtn.disabled = true;
+      if (picker) picker.disabled = true;
       if (quickFolderSelect) quickFolderSelect.disabled = true;
       const label = saveBtn.textContent;
       saveBtn.textContent = '…';
       const resp = await sendMessage(remove
         ? { type: 'REMOVE_VOCAB', id: res.savedId }
-        : { type: 'SAVE_VOCAB', item: buildQuickSavePayload(res, term, pos) });
+        : { type: 'SAVE_VOCAB', item: buildQuickSavePayload(res, term, pos, replace) });
       res.saving = saveBtn.disabled = false;
+      if (picker) picker.disabled = false;
       if (quickFolderSelect) quickFolderSelect.disabled = false;
       saveBtn.textContent = label;
       if (!resp.ok) return;
       vocabList = resp.vocabList;
       if (resp.item) res.savedId = resp.item.id;
       refreshAll();
-      if (resp.token) notify('Removed: ' + res.query.slice(0, 45), resp.token);
+      if (resp.token) notify('Đã bỏ lưu “' + res.query.slice(0, 45) + '”.', resp.token);
     }
 
     saveBtn.addEventListener('click', () => saveEntry());
     document.getElementById('quickViDictSlot').addEventListener('click', (event) => {
       const term = event.target.closest('.term-btn');
-      if (term) saveEntry(term.textContent, term.dataset.pos);
+      if (!term || res.saving) return;
+      const known = VocaSnapMeanings.matches(saved, term.textContent);
+      if (known) return selectMeaning(known.id);
+      const save = (replace) => saveEntry(term.textContent, term.dataset.pos, replace);
+      if (!savedItem) return save();
+      VocaSnapMeanings.ask(document.getElementById('quickChoice'), savedItem, term.textContent, save);
     });
   }
 
@@ -1052,7 +1098,7 @@
 
   quickLookupBtn.addEventListener('click', runQuickLookup);
   quickInput.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.key === 'Enter') {
+    if (!e.isComposing && e.ctrlKey && e.key === 'Enter') {
       e.preventDefault();
       runQuickLookup();
     }
@@ -1103,6 +1149,9 @@
     fcCounter.textContent = `${fcIndex + 1} / ${fcDeck.length}`;
 
     const backDefText = card.viDefinition || card.enDefinition;
+    const hint = !fcFlipped && card.isWord && VocaSnapMeanings.entries(vocabList, card.word).length > 1
+      ? card.contextSentence || card.example
+      : '';
     flashcardStage.innerHTML = `
       <div class="flashcard" id="fcCard">
         ${
@@ -1110,6 +1159,7 @@
             ? `
               <div class="fc-word">${escapeHtml(card.word)}</div>
               ${buildPronRowHtml(card, { compact: false })}
+              ${hint ? `<div class="fc-back-ctx">${highlightWordHtml(hint, card.word)}</div>` : ''}
               <div class="fc-tap-hint">Bấm vào thẻ để xem nghĩa tiếng Việt</div>
             `
             : `
@@ -1232,7 +1282,7 @@
       const isOff = disabledList.includes(currentHostname);
       currentDomainTitle.textContent = currentHostname;
       currentDomainDesc.textContent = !settings.enabled
-        ? 'Disabled globally'
+        ? 'Tiện ích đang tắt trên mọi trang'
         : isOff ? 'Tiện ích đang tắt trên trang này' : 'Tiện ích đang hoạt động trên trang này';
       toggleCurrentDomainBtn.disabled = false;
       toggleCurrentDomainBtn.textContent = isOff ? 'Bật lại trang này' : 'Tắt trên trang này';

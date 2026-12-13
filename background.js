@@ -1,4 +1,4 @@
-importScripts('background-network.js', 'background-ipa.js', 'background-dict.js');
+importScripts('background-network.js', 'background-ipa.js', 'background-dict.js', 'shared/meanings.js');
 
 const DEFAULT_SETTINGS = {
   enabled: true,
@@ -392,11 +392,14 @@ function loadEnrichedDict(query, local) {
 async function attachVocabMeta(baseResult) {
   const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
   const targetId = normalizeVocabId(baseResult.query);
-  const existing = vocabList.find((item) => item.id === targetId);
+  const savedMeanings = VocaSnapMeanings.entries(vocabList, baseResult.query)
+    .map(({ id, word, viMeaning, note, folderId }) => ({ id, word, viMeaning, note, folderId }));
+  const existing = savedMeanings[0];
 
   return {
     ...baseResult,
     saved: Boolean(existing),
+    savedMeanings,
     savedId: existing ? existing.id : targetId,
     savedViMeaning: existing ? existing.viMeaning : '',
     savedNote: existing?.note || '',
@@ -523,7 +526,12 @@ function lookupFields(item, extra, context) {
   const meaning = item.selectedPos
     ? dict?.meanings?.find((m) => m.partOfSpeechVi === item.selectedPos)
     : dict?.meanings?.[0];
-  const definition = meaning?.definitions?.[0];
+  // A part of speech alone cannot distinguish two meanings of the same noun.
+  const definitions = meaning?.definitions || [];
+  const specific = item.selectedPos || item.customMeaning;
+  const term = VocaSnapMeanings.key(item.viMeaning);
+  const matched = definitions.find((d) => d.definitionVi && VocaSnapMeanings.key(d.definitionVi) === term);
+  const definition = matched || (!specific && definitions.length === 1 ? definitions[0] : null);
   return {
     ...item,
     phonetic: dict?.phonetic,
@@ -545,19 +553,21 @@ function lookupFields(item, extra, context) {
 
 const pendingSaves = new Map();
 
-async function saveWithDetails(item) {
+async function saveWithDetails(item, onStored) {
   const pending = item?.fromLookup && (item.dictPending || item.contextPending);
   const token = Symbol();
   const initial = await inStorageOrder(async () => {
     const saved = await handleSaveVocab(item?.fromLookup ? lookupFields(item) : item);
-    if (saved.ok) {
+    if (saved.ok && !saved.duplicate) {
       pendingSaves.delete(saved.item.id);
       if (pending) pendingSaves.set(saved.item.id, token);
     }
     return saved;
   });
-  if (!initial.ok || !pending) return initial;
+  if (!initial.ok || initial.duplicate || !pending) return initial;
 
+  // The vocabulary write is complete. Optional network requests must not block the controls.
+  onStored(initial);
   const { id } = initial.item;
   try {
     // Network I/O never holds the storage queue.
@@ -569,12 +579,13 @@ async function saveWithDetails(item) {
     return await inStorageOrder(async () => {
       const vocabList = await getVocabList();
       const current = vocabList.find((v) => v.id === id);
-      if (!current) return { ok: false, error: 'Entry was removed.' };
+      if (!current) return { ok: false, error: 'Mục này đã bị xóa.' };
       if (pendingSaves.get(id) === token) {
-        for (const field of [
-          'phonetic', 'phoneticUk', 'phoneticUs', 'audioUk', 'audioUs', 'partOfSpeech',
-          'enDefinition', 'viDefinition', 'example', 'exampleVi', 'viMeaning'
-        ]) {
+        const fields = ['phonetic', 'phoneticUk', 'phoneticUs', 'audioUk', 'audioUs', 'partOfSpeech'];
+        if (current.viMeaning === initial.item.viMeaning) {
+          fields.push('enDefinition', 'viDefinition', 'example', 'exampleVi', 'viMeaning');
+        }
+        for (const field of fields) {
           if (!current[field] && details[field]) current[field] = details[field];
         }
         if (!current.viExtra.length) current.viExtra = details.viExtra;
@@ -596,13 +607,26 @@ async function handleSaveVocab(item) {
     return { ok: false, error: 'Thiếu nội dung từ vựng.' };
   }
 
-  const id = normalizeVocabId(wordText);
   const [vocabList, folders, settings] = await Promise.all([getVocabList(), getFolders(), getSettings()]);
-  const existingIndex = vocabList.findIndex((v) => v.id === id);
-  const prev = existingIndex >= 0 ? vocabList[existingIndex] : null;
-  const previousMeaning = item.selectedPos && item.selectedPos !== prev?.partOfSpeech ? null : prev;
-  const contextSentence = (prev?.contextSentence || item.contextSentence || '').trim();
-  const contextTranslation = prev?.contextTranslation ||
+  const baseId = normalizeVocabId(wordText);
+  const siblings = VocaSnapMeanings.entries(vocabList, wordText);
+  const replacement = item.replaceId && siblings.find((v) => v.id === item.replaceId);
+  if (item.replaceId && (!replacement || replacement.viMeaning !== item.previousMeaning)) {
+    return { ok: false, error: 'Nghĩa cũ đã thay đổi. Hãy tra lại trước khi thay thế.' };
+  }
+  const multiple = item.fromLookup && item.isWord !== false && isSingleWord(wordText);
+  if (multiple) {
+    const duplicate = VocaSnapMeanings.matches(siblings, item.viMeaning);
+    if (duplicate) return { ok: true, duplicate: true, item: duplicate, vocabList };
+  }
+  const id = replacement?.id || (multiple && siblings.length ? baseId + '::' + crypto.randomUUID() : baseId);
+  const prev = siblings.find((v) => v.id === id);
+  if (!prev && vocabList.some((v) => v.id === id)) {
+    return { ok: false, error: 'Không thể lưu vì mã mục đã tồn tại.' };
+  }
+  const previousMeaning = replacement ? null : prev;
+  const contextSentence = (previousMeaning?.contextSentence || item.contextSentence || '').trim();
+  const contextTranslation = previousMeaning?.contextTranslation ||
     (contextSentence === item.contextSentence ? item.contextTranslation : '');
 
   let folderId;
@@ -622,7 +646,7 @@ async function handleSaveVocab(item) {
     phonetic: item.phonetic || prev?.phonetic || '',
     phoneticUk: item.phoneticUk || prev?.phoneticUk || '',
     phoneticUs: item.phoneticUs || prev?.phoneticUs || '',
-    partOfSpeech: item.partOfSpeech || prev?.partOfSpeech || '',
+    partOfSpeech: item.partOfSpeech || previousMeaning?.partOfSpeech || '',
     viMeaning: (item.viMeaning || prev?.viMeaning || '').trim(),
     viExtra: Array.isArray(item.viExtra) ? item.viExtra : prev?.viExtra || [],
     enDefinition: item.enDefinition || previousMeaning?.enDefinition || '',
@@ -632,8 +656,8 @@ async function handleSaveVocab(item) {
     audioUrl: item.audioUrl || prev?.audioUrl || '',
     audioUk: item.audioUk || prev?.audioUk || '',
     audioUs: item.audioUs || prev?.audioUs || '',
-    sourceUrl: prev?.sourceUrl || item.sourceUrl || '',
-    sourceTitle: prev?.sourceTitle || item.sourceTitle || '',
+    sourceUrl: previousMeaning?.sourceUrl || item.sourceUrl || '',
+    sourceTitle: previousMeaning?.sourceTitle || item.sourceTitle || '',
     contextSentence,
     contextTranslation: (contextTranslation || '').trim(),
     note: typeof item.note === 'string' ? item.note : prev?.note || '',
@@ -652,7 +676,7 @@ async function handleSaveVocab(item) {
 const pendingUndo = new Map();
 
 async function handleRemoveVocab(id, clearAll = false) {
-  if (!clearAll && !id) return { ok: false, error: 'Missing vocabulary ID.' };
+  if (!clearAll && !id) return { ok: false, error: 'Thiếu ID từ vựng.' };
   const vocabList = await getVocabList();
   const index = clearAll ? 0 : vocabList.findIndex((v) => v.id === id);
   if (index < 0) return { ok: true, vocabList };
@@ -667,11 +691,9 @@ async function handleRemoveVocab(id, clearAll = false) {
 }
 
 async function undoRemove(snapshot) {
-  if (!snapshot) return { ok: false, error: 'Undo expired.' };
+  if (!snapshot) return { ok: false, error: 'Đã hết thời gian hoàn tác.' };
   const [vocabList, folders] = await Promise.all([getVocabList(), getFolders()]);
-  const ids = new Set(vocabList.map((v) => v.id));
-  const restored = snapshot.removed
-    .filter((v) => !ids.has(v.id))
+  const restored = VocaSnapMeanings.missingEntries(vocabList, snapshot.removed)
     .map((v) => ({ ...v, folderId: resolveFolderId(v.folderId, folders) }));
   vocabList.splice(snapshot.index, 0, ...restored);
   await saveLocal({ vocabList });
@@ -682,13 +704,21 @@ async function handleUpdateVocab(id, patch) {
   if (!id) return { ok: false, error: 'Thiếu ID từ vựng.' };
   const vocabList = await getVocabList();
   const folders = typeof patch?.folderId === 'string' ? await getFolders() : null;
+  const current = vocabList.find((v) => v.id === id);
+  const edit = typeof patch?.viMeaning === 'string' && patch.viMeaning.trim() !== current?.viMeaning;
+  if (current && edit) {
+    const others = VocaSnapMeanings.entries(vocabList, current.word).filter((v) => v.id !== id);
+    if (!patch.viMeaning.trim() || VocaSnapMeanings.matches(others, patch.viMeaning)) {
+      return { ok: false, error: 'Nghĩa này đã có trong sổ hoặc đang để trống.' };
+    }
+  }
   let updatedItem = null;
   const updated = vocabList.map((v) => {
     if (v.id !== id) return v;
     updatedItem = {
       ...v,
       ...(typeof patch?.mastered === 'boolean' ? { mastered: patch.mastered } : {}),
-      ...(typeof patch?.viMeaning === 'string' ? { viMeaning: patch.viMeaning.trim() } : {}),
+      ...(edit ? { viMeaning: patch.viMeaning.trim(), enDefinition: '', viDefinition: '', example: '', exampleVi: '' } : {}),
       ...(typeof patch?.note === 'string' ? { note: patch.note } : {}),
       ...(folders ? { folderId: resolveFolderId(patch.folderId, folders) } : {})
     };
@@ -704,7 +734,7 @@ async function handleUpdateVocab(id, patch) {
 }
 
 function validateBackup(backup) {
-  const invalid = () => { throw new Error('Invalid VocaSnap backup. No data was imported.'); };
+  const invalid = () => { throw new Error('Bản sao lưu VocaSnap không hợp lệ. Chưa nhập dữ liệu.'); };
   if (backup?.format !== 'VocaSnap' || backup.version !== 1 ||
       !Array.isArray(backup.vocabList) || !Array.isArray(backup.folders)) invalid();
 
@@ -722,11 +752,15 @@ function validateBackup(backup) {
   ];
   return backup.vocabList.map((entry) => {
     if (typeof entry?.word !== 'string' || !entry.word.trim() ||
-        entry.id !== normalizeVocabId(entry.word) || typeof entry.viMeaning !== 'string' ||
+        typeof entry.id !== 'string' || typeof entry.viMeaning !== 'string' ||
         typeof entry.mastered !== 'boolean' || typeof entry.isWord !== 'boolean' ||
         !Number.isFinite(entry.createdAt) || !Array.isArray(entry.viExtra) ||
         !entry.viExtra.every((v) => typeof v === 'string') ||
         (entry.folderId && !folderIds.has(entry.folderId))) invalid();
+    const baseId = normalizeVocabId(entry.word);
+    if (entry.id !== baseId && (!entry.isWord || !isSingleWord(entry.word) ||
+        !entry.id.startsWith(baseId + '::') ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(entry.id.slice(baseId.length + 2)))) invalid();
     const { mastered, isWord, createdAt, viExtra } = entry;
     const item = { mastered, isWord, createdAt, viExtra };
     for (const field of stringFields) {
@@ -755,11 +789,8 @@ async function importBackup(backup) {
     }
     folderIds.set(source.id, target.id);
   }
-  const ids = new Set(vocabList.map((v) => v.id));
   const before = vocabList.length;
-  for (const item of entries) {
-    if (ids.has(item.id)) continue;
-    ids.add(item.id);
+  for (const item of VocaSnapMeanings.missingEntries(vocabList, entries)) {
     item.folderId = folderIds.get(item.folderId) || '';
     vocabList.push(item);
   }
@@ -866,10 +897,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
         case 'SAVE_VOCAB': {
-          const job = saveWithDetails(message.item);
+          let confirmed = false;
+          const job = saveWithDetails(message.item, (initial) => {
+            confirmed = true;
+            sendResponse(initial);
+          });
           activeSaves.add(job);
           try {
-            sendResponse(await job);
+            const result = await job;
+            if (!confirmed) sendResponse(result);
+          } catch (error) {
+            if (!confirmed) throw error;
+            console.warn('Could not add optional lookup details.', error.message);
           } finally {
             activeSaves.delete(job);
           }

@@ -529,6 +529,10 @@ body {
   margin-bottom: 10px;
 }
 
+.folder-select.vs-meanings { width: 100%; max-width: 100%; margin-top: 6px; }
+.meaning-choice:not(:empty) { padding: 10px; margin: 8px 0; background: #f3f5fa; border-radius: 9px; overflow-wrap: anywhere; }
+.meaning-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+
 .result-primary {
   padding: 10px 12px;
   border-radius: 10px;
